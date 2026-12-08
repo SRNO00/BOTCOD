@@ -1,16 +1,16 @@
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import http from 'http';
+import mongoose from 'mongoose';
 
-const TOKEN = process.env.TOKEN;
+const TOKEN = process.env.DISCORD_TOKEN || process.env.TOKEN;
+const MONGO_URI = process.env.MONGO_URI;
+
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-http.createServer((req, res) => {
-  res.write("Bot is alive!");
-  res.end();
-}).listen(process.env.PORT || 3000);
+mongoose.connect(MONGO_URI)
+  .then(() => console.log('Connected to MongoDB!'))
+  .catch(err => console.error('MongoDB connection error:', err));
 
-
-client.on(Events.ClientReady, readyClient => {
+client.once(Events.ClientReady, readyClient => {
   console.log(`Logged in as ${readyClient.user.tag}!`);
 });
 
