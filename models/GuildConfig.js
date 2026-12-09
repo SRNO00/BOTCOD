@@ -3,8 +3,8 @@ import mongoose from 'mongoose';
 const gameSettingSchema = new mongoose.Schema(
   {
     minBet: { type: Number, default: 10 },
-    winRate: { type: Number, default: 50 }, // โอกาสชนะ (%) สำหรับเกมสุ่มผล
-    payoutMultiplier: { type: Number, default: 2 }, // ตัวคูณเงินรางวัลเมื่อชนะ (เช่น 2 = ได้ 2 เท่า)
+    winRate: { type: Number, default: 50 },
+    payoutMultiplier: { type: Number, default: 2 },
   },
   { _id: false }
 );
@@ -13,6 +13,7 @@ const guildConfigSchema = new mongoose.Schema({
   guildId: { type: String, required: true, unique: true },
   staffRoleId: { type: String, required: true },
   playerRoleId: { type: String, required: true },
+  phoneRoleId: { type: String, default: null }, // ยศสำหรับคนที่มีโทรศัพท์
   approvalChannelId: { type: String, required: true },
   currencyName: { type: String, default: 'เหรียญทอง' },
   currencyIcon: { type: String, default: '🪙' },
@@ -20,7 +21,6 @@ const guildConfigSchema = new mongoose.Schema({
   rpBaseTimestamp: { type: Number, default: () => Date.now() },
   rpRealUpdatedAt: { type: Number, default: () => Date.now() },
   rpTimeSpeed: { type: Number, default: 1 },
-  // การตั้งค่าเกมพนันทั้ง 6 เกม
   gambleSettings: {
     blackjack: { type: gameSettingSchema, default: () => ({ minBet: 10, winRate: 48, payoutMultiplier: 2 }) },
     slot: { type: gameSettingSchema, default: () => ({ minBet: 10, winRate: 35, payoutMultiplier: 3 }) },
