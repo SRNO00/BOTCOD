@@ -13,13 +13,14 @@ const characterSchema = new mongoose.Schema({
   note: { type: String, default: 'ไม่มีหมายเหตุ' },
   status: { type: String, enum: ['pending', 'approved'], default: 'pending' },
   isActive: { type: Boolean, default: false },
-  // เก็บข้อมูลคำขอแก้ไขตัวละครที่รอสตาฟอนุมัติ
+  requestChannelId: { type: String, default: null }, // ห้องที่ผู้เล่นกดใช้คำสั่งลงทะเบียน/ขอแก้ไข
   pendingUpdate: {
     name: String,
     race: String,
     age: String,
     job: String,
     faction: String,
+    requestChannelId: String,
   },
 });
 

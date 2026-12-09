@@ -17,9 +17,16 @@ import GuildConfig from '../models/GuildConfig.js';
 import { getActiveCharacter } from './char.js';
 import { formatRoleplayClock } from './profile.js';
 
+function canUsePhone(member, config) {
+  if (!member || !config) return false;
+  const isStaff = config.staffRoleId && member.roles.cache.has(config.staffRoleId);
+  const hasPhone = config.phoneRoleId && member.roles.cache.has(config.phoneRoleId);
+  return Boolean(isStaff || hasPhone);
+}
+
 function buildSmsCard({ guildId, senderChar, senderUserId, targetChar, targetUserId, fromChannelName, clockText, messageText, isStaffLog = false }) {
   const headerTitle = isStaffLog
-    ? `### 🕵️ บันทึกข้อความโทรศัพท์ (สำหรับสตาฟ)`
+    ? `### 🕵️ บันทึกข้อความทางโทรศัพท์ (SMS Log)`
     : `### 📱 ใบส่งข้อความทางโทรศัพท์ (SMS)`;
 
   const container = new ContainerBuilder()
@@ -27,7 +34,7 @@ function buildSmsCard({ guildId, senderChar, senderUserId, targetChar, targetUse
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `${headerTitle}\n` +
-          `📤 **จาก:** **${senderChar.name}** (<@${senderUserId}>) *(ส่งจากห้อง: #${fromChannelName})*\n` +
+          `📤 **จาก:** **${senderChar.name}** (<@${senderUserId}>) *(จากห้อง: #${fromChannelName})*\n` +
           `📥 **ถึง:** **${targetChar.name}** (<@${targetUserId}>)\n` +
           `${clockText}`
       )
@@ -39,7 +46,6 @@ function buildSmsCard({ guildId, senderChar, senderUserId, targetChar, targetUse
       new TextDisplayBuilder().setContent(`> ${messageText.replace(/\n/g, '\n> ')}`)
     );
 
-  // แนบปุ่มตอบกลับเฉพาะในใบข้อความของผู้รับ (ไม่แสดงในห้อง Log สตาฟ)
   if (!isStaffLog) {
     container
       .addSeparatorComponents(
@@ -58,7 +64,6 @@ function buildSmsCard({ guildId, senderChar, senderUserId, targetChar, targetUse
   return container;
 }
 
-// ฟังก์ชันส่งข้อความแบบส่วนตัวให้เห็นเฉพาะผู้รับและสตาฟ
 async function deliverPrivateSms({ guild, config, senderMember, senderChar, targetMember, targetChar, fromChannel, fallbackChannel, messageText }) {
   const clockText = formatRoleplayClock(config);
   const fromChannelName = fromChannel?.name || 'แชทส่วนตัว';
@@ -87,10 +92,11 @@ async function deliverPrivateSms({ guild, config, senderMember, senderChar, targ
     isStaffLog: true,
   });
 
-  // 1. ส่งสำเนาให้สตาฟเห็นในห้องแจ้งเตือนของสตาฟ
-  const staffChannel = guild.channels.cache.get(config.approvalChannelId);
-  if (staffChannel && staffChannel.isTextBased()) {
-    await staffChannel.send({
+  // 1. ส่งบันทึกข้อความไปห้องแจ้งเตือนแชทที่ตั้งแยกไว้ (ถ้ายังไม่ตั้งแยก จะใช้ห้องอนุมัติเป็นสำรอง)
+  const logChannelId = config.phoneLogChannelId || config.approvalChannelId;
+  const logChannel = guild.channels.cache.get(logChannelId);
+  if (logChannel && logChannel.isTextBased()) {
+    await logChannel.send({
       components: [staffCard],
       flags: [MessageFlags.IsComponentsV2],
     }).catch(() => {});
@@ -104,7 +110,7 @@ async function deliverPrivateSms({ guild, config, senderMember, senderChar, targ
       flags: [MessageFlags.IsComponentsV2],
     });
   } catch (_) {
-    // 3. กรณีผู้รับปิด DM: สร้าง Private Thread ในห้องปลายทาง (เห็นเฉพาะ ผู้รับ + ผู้ส่ง + สตาฟ)
+    // 3. กรณีผู้รับปิด DM: สร้าง Private Thread ในห้องสำรอง (เห็นเฉพาะ ผู้รับ + ผู้ส่ง + สตาฟ)
     deliveredVia = 'thread';
     const hostChannel = fallbackChannel?.type === ChannelType.GuildText
       ? fallbackChannel
@@ -120,7 +126,6 @@ async function deliverPrivateSms({ guild, config, senderMember, senderChar, targ
       await thread.members.add(targetMember.id).catch(() => {});
       await thread.members.add(senderMember.id).catch(() => {});
 
-      // ดึงสตาฟที่ออนไลน์เข้าเธรดด้วย
       const staffMembers = guild.members.cache.filter((m) => m.roles.cache.has(config.staffRoleId));
       for (const [, staff] of staffMembers) {
         await thread.members.add(staff.id).catch(() => {});
@@ -138,7 +143,6 @@ async function deliverPrivateSms({ guild, config, senderMember, senderChar, targ
 }
 
 export async function handlePhoneInteraction(interaction) {
-  // กดปุ่ม "ตอบกลับไปยัง..." (รองรับทั้งกดจาก DM และกดจากในเซิร์ฟเวอร์)
   if (interaction.isButton() && interaction.customId.startsWith('phone_reply:')) {
     const [, guildId, replyToUserId] = interaction.customId.split(':');
 
@@ -158,7 +162,6 @@ export async function handlePhoneInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  // รับข้อความตอบกลับจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('phone_modal_reply:')) {
     const [, guildId, targetUserId] = interaction.customId.split(':');
     const messageText = interaction.fields.getTextInputValue('sms_content').trim();
@@ -176,12 +179,16 @@ export async function handlePhoneInteraction(interaction) {
       return interaction.reply({ content: '⚠️ ไม่พบข้อมูลผู้เล่นในเซิร์ฟเวอร์', flags: [MessageFlags.Ephemeral] });
     }
 
-    const isStaff = config?.staffRoleId && senderMember.roles.cache.has(config.staffRoleId);
-    const hasPhone = config?.phoneRoleId && senderMember.roles.cache.has(config.phoneRoleId);
-
-    if (!isStaff && !hasPhone) {
+    // เช็กว่าทั้งคนตอบกลับและคนรับปลายทางต้องมียศโทรศัพท์ทั้งคู่
+    if (!canUsePhone(senderMember, config)) {
       return interaction.reply({
-        content: '📵 คุณไม่มีโทรศัพท์ (ต้องมียศโทรศัพท์จึงจะตอบกลับข้อความได้)',
+        content: '📵 คุณไม่มีโทรศัพท์! (ต้องมียศโทรศัพท์จึงจะตอบกลับข้อความได้)',
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+    if (!canUsePhone(targetMember, config)) {
+      return interaction.reply({
+        content: `📵 ไม่สามารถส่งข้อความกลับได้ เนื่องจาก **${targetMember.displayName}** ไม่มีโทรศัพท์ (ไม่มียศโทรศัพท์)`,
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -206,7 +213,7 @@ export async function handlePhoneInteraction(interaction) {
 
     const note =
       deliveredVia === 'dm'
-        ? 'ส่งเข้าแชทส่วนตัว (DM) ของผู้รับและแจ้งสตาฟเรียบร้อยแล้ว'
+        ? 'ส่งเข้าแชทส่วนตัว (DM) ของผู้รับและบันทึกให้สตาฟเรียบร้อยแล้ว'
         : 'ผู้รับปิด DM ระบบจึงสร้างห้องเธรดส่วนตัว (เห็นเฉพาะผู้รับและสตาฟ) ให้แล้ว';
 
     return interaction.reply({
@@ -219,7 +226,7 @@ export async function handlePhoneInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('แชท')
-    .setDescription('ส่งใบข้อความทางโทรศัพท์แบบส่วนตัว (เห็นเฉพาะผู้รับข้อความและสตาฟ)')
+    .setDescription('ส่งใบข้อความทางโทรศัพท์แบบส่วนตัว (ต้องมียศโทรศัพท์ทั้งผู้ส่งและผู้รับ)')
     .addUserOption((opt) =>
       opt.setName('ผู้รับ').setDescription('เลือกผู้เล่นที่ต้องการส่งข้อความหา').setRequired(true)
     )
@@ -246,14 +253,17 @@ export default {
       });
     }
 
-    const isStaff = interaction.member.roles.cache.has(config.staffRoleId);
-    const hasPhone = config.phoneRoleId && interaction.member.roles.cache.has(config.phoneRoleId);
-
-    if (!isStaff && !hasPhone) {
+    if (!config.phoneRoleId) {
       return interaction.reply({
-        content: config.phoneRoleId
-          ? `📵 คุณไม่มีโทรศัพท์! (ต้องมี <@&${config.phoneRoleId}> จึงจะส่งข้อความได้)`
-          : '⚠️ เซิร์ฟเวอร์นี้ยังไม่ได้กำหนดยศโทรศัพท์ กรุณาให้แอดมินตั้งค่าใน `/ตั้งค่า` ก่อน',
+        content: '⚠️ เซิร์ฟเวอร์นี้ยังไม่ได้กำหนด **ยศโทรศัพท์** กรุณาให้แอดมินตั้งค่าใน `/ตั้งค่า` ก่อน',
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 1. เช็กฝั่งผู้ส่งว่ามียศโทรศัพท์หรือไม่
+    if (!canUsePhone(interaction.member, config)) {
+      return interaction.reply({
+        content: `📵 คุณไม่มีโทรศัพท์! (ต้องมี <@&${config.phoneRoleId}> จึงจะส่งข้อความได้)`,
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -266,17 +276,25 @@ export default {
       return interaction.reply({ content: '❌ ไม่สามารถส่งข้อความหาบอทได้', flags: [MessageFlags.Ephemeral] });
     }
 
+    const targetMember = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+    if (!targetMember) {
+      return interaction.reply({ content: '⚠️ ไม่พบผู้รับในเซิร์ฟเวอร์นี้', flags: [MessageFlags.Ephemeral] });
+    }
+
+    // 2. เช็กฝั่งผู้รับว่ามียศโทรศัพท์หรือไม่ (ถ้าคนหนึ่งมี อีกคนต้องมีด้วย)
+    if (!canUsePhone(targetMember, config)) {
+      return interaction.reply({
+        content: `📵 ไม่สามารถส่งข้อความหา <@${targetUser.id}> ได้ เนื่องจากอีกฝ่ายไม่มีโทรศัพท์ (ต้องมี <@&${config.phoneRoleId}> ทั้งคู่จึงจะติดต่อกันได้)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
     const senderChar = await getActiveCharacter(guildId, userId);
     if (!senderChar) {
       return interaction.reply({
         content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
-    }
-
-    const targetMember = await interaction.guild.members.fetch(targetUser.id).catch(() => null);
-    if (!targetMember) {
-      return interaction.reply({ content: '⚠️ ไม่พบผู้รับในเซิร์ฟเวอร์นี้', flags: [MessageFlags.Ephemeral] });
     }
 
     const targetChar = await getActiveCharacter(guildId, targetUser.id);
@@ -301,7 +319,7 @@ export default {
 
     const statusMsg =
       deliveredVia === 'dm'
-        ? `📱 ส่งใบข้อความส่วนตัวไปยัง **${targetChar.name}** (<@${targetUser.id}>) และส่งบันทึกให้สตาฟเรียบร้อยแล้ว! *(คนอื่นในห้องจะไม่เห็นข้อความนี้)*`
+        ? `📱 ส่งใบข้อความส่วนตัวไปยัง **${targetChar.name}** (<@${targetUser.id}>) และส่งบันทึกเข้าห้องแจ้งเตือนสตาฟเรียบร้อยแล้ว!`
         : `📱 ผู้รับปิดแชทส่วนตัว (DM) ระบบจึงเปิด **เธรดลับ** ที่เห็นเฉพาะ **${targetChar.name}** และ **สตาฟ** ให้เรียบร้อยแล้ว!`;
 
     return interaction.reply({

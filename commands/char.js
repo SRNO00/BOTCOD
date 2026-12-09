@@ -101,6 +101,15 @@ export async function buildCharPanel(interaction) {
   return container;
 }
 
+// ฟังก์ชันส่งแจ้งเตือนไปยังห้องเดิมที่ลูกโรลกดใช้คำสั่ง
+async function notifyPlayerInOriginChannel(guild, targetChannelId, messageContent) {
+  if (!targetChannelId) return;
+  const originChannel = guild.channels.cache.get(targetChannelId);
+  if (originChannel && originChannel.isTextBased()) {
+    await originChannel.send({ content: messageContent }).catch(() => {});
+  }
+}
+
 export async function handleCharInteraction(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
@@ -161,9 +170,13 @@ export async function handleCharInteraction(interaction) {
         .setTimestamp();
 
       await interaction.update({ embeds: [approvedEmbed], components: [] });
-      await interaction.followUp({
-        content: `🎉 <@${char.userId}> ตัวละคร **${char.name}** ของคุณได้รับการอนุมัติแล้ว! เช็กโปรไฟล์ได้ที่ \`/โปรไฟล์\``,
-      });
+
+      // แจ้งเตือนลูกโรลในห้องเดิมที่ลูกโรลกดใช้คำสั่ง
+      await notifyPlayerInOriginChannel(
+        interaction.guild,
+        char.requestChannelId,
+        `🎉 <@${char.userId}> สตาฟ (<@${userId}>) ได้กด **อนุมัติการลงทะเบียนตัวละคร "${char.name}"** ของคุณเรียบร้อยแล้ว! เช็กโปรไฟล์ได้ที่ \`/โปรไฟล์\``
+      );
       return;
     }
 
@@ -189,9 +202,13 @@ export async function handleCharInteraction(interaction) {
         .setTimestamp();
 
       await interaction.update({ embeds: [rejectedEmbed], components: [] });
-      await interaction.followUp({
-        content: `⚠️ <@${char.userId}> คำขอลงทะเบียนตัวละคร **${char.name}** ไม่ผ่านการอนุมัติ กรุณาแก้ไขข้อมูลและส่งคำขอใหม่ใน \`/ตัวละคร\``,
-      });
+
+      // แจ้งเตือนลูกโรลในห้องเดิมที่ลูกโรลกดใช้คำสั่ง
+      await notifyPlayerInOriginChannel(
+        interaction.guild,
+        char.requestChannelId,
+        `⚠️ <@${char.userId}> คำขอลงทะเบียนตัวละคร **"${char.name}"** ไม่ผ่านการอนุมัติจากสตาฟ (<@${userId}>) กรุณาแก้ไขข้อมูลและส่งคำขอใหม่ใน \`/ตัวละคร\``
+      );
       return;
     }
 
@@ -206,6 +223,8 @@ export async function handleCharInteraction(interaction) {
       }
 
       const oldName = char.name;
+      const originChannelId = char.pendingUpdate.requestChannelId || char.requestChannelId;
+
       char.name = char.pendingUpdate.name;
       char.race = char.pendingUpdate.race;
       char.age = char.pendingUpdate.age;
@@ -229,9 +248,13 @@ export async function handleCharInteraction(interaction) {
         .setTimestamp();
 
       await interaction.update({ embeds: [approvedEditEmbed], components: [] });
-      await interaction.followUp({
-        content: `✅ <@${char.userId}> คำขอแก้ไขข้อมูลตัวละคร **${oldName}** ➔ **${char.name}** ได้รับการอนุมัติแล้ว!`,
-      });
+
+      // แจ้งเตือนลูกโรลในห้องเดิมที่ลูกโรลกดใช้คำสั่ง
+      await notifyPlayerInOriginChannel(
+        interaction.guild,
+        originChannelId,
+        `✅ <@${char.userId}> สตาฟ (<@${userId}>) ได้กด **อนุมัติคำขอแก้ไขข้อมูลตัวละคร "${oldName}" ➔ "${char.name}"** เรียบร้อยแล้ว!`
+      );
       return;
     }
 
@@ -245,6 +268,7 @@ export async function handleCharInteraction(interaction) {
         return interaction.reply({ content: '⚠️ ไม่พบคำขอแก้ไขข้อมูลนี้ หรือดำเนินการไปแล้ว', flags: [MessageFlags.Ephemeral] });
       }
 
+      const originChannelId = char.pendingUpdate.requestChannelId || char.requestChannelId;
       char.pendingUpdate = undefined;
       await char.save();
 
@@ -259,13 +283,16 @@ export async function handleCharInteraction(interaction) {
         .setTimestamp();
 
       await interaction.update({ embeds: [rejectedEditEmbed], components: [] });
-      await interaction.followUp({
-        content: `⚠️ <@${char.userId}> คำขอแก้ไขข้อมูลตัวละคร **${char.name}** ไม่ผ่านการอนุมัติ (ระบบยังคงข้อมูลเดิมไว้)`,
-      });
+
+      // แจ้งเตือนลูกโรลในห้องเดิมที่ลูกโรลกดใช้คำสั่ง
+      await notifyPlayerInOriginChannel(
+        interaction.guild,
+        originChannelId,
+        `⚠️ <@${char.userId}> คำขอแก้ไขข้อมูลตัวละคร **"${char.name}"** ไม่ผ่านการอนุมัติจากสตาฟ (<@${userId}>) (ระบบยังคงข้อมูลเดิมไว้)`
+      );
       return;
     }
 
-    // ลงทะเบียนตัวละครใหม่ (5 ช่อง)
     if (interaction.customId === 'char_btn_create') {
       const modal = new ModalBuilder()
         .setCustomId('char_modal_create')
@@ -315,7 +342,6 @@ export async function handleCharInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ขอแก้ไขตัวละครปัจจุบัน (ต้องรอสตาฟอนุมัติ)
     if (interaction.customId === 'char_btn_edit') {
       const activeChar = await getActiveCharacter(guildId, userId);
       if (!activeChar) {
@@ -388,7 +414,6 @@ export async function handleCharInteraction(interaction) {
   }
 
   if (interaction.isModalSubmit()) {
-    // ส่งคำขอสร้างตัวละครใหม่
     if (interaction.customId === 'char_modal_create') {
       const name = interaction.fields.getTextInputValue('char_name').trim();
       const race = interaction.fields.getTextInputValue('char_race').trim();
@@ -417,6 +442,7 @@ export async function handleCharInteraction(interaction) {
         note: 'ไม่มีหมายเหตุ',
         status: 'pending',
         isActive: false,
+        requestChannelId: interaction.channel.id, // จำห้องที่ลูกโรลใช้คำสั่ง
       });
 
       const requestEmbed = new EmbedBuilder()
@@ -425,6 +451,7 @@ export async function handleCharInteraction(interaction) {
         .addFields(
           { name: 'ชื่อตัวละคร', value: newChar.name, inline: true },
           { name: 'ผู้เล่น', value: `<@${userId}>`, inline: true },
+          { name: 'ห้องที่ส่งคำขอ', value: `<#${interaction.channel.id}>`, inline: true },
           { name: 'เผ่าพันธุ์', value: newChar.race, inline: true },
           { name: 'อายุ', value: newChar.age, inline: true },
           { name: 'อาชีพ', value: newChar.job, inline: true },
@@ -451,12 +478,11 @@ export async function handleCharInteraction(interaction) {
       });
 
       return interaction.reply({
-        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** ไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว กรุณารอสตาฟกดอนุมัติก่อนเริ่มใช้งาน`,
+        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** เรียบร้อยแล้ว เมื่อสตาฟกดยืนยัน ระบบจะแจ้งเตือนคุณในห้องนี้`,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    // ส่งคำขอแก้ไขข้อมูลตัวละครไปยังห้องอนุมัติให้สตาฟยืนยัน
     if (interaction.customId.startsWith('char_modal_edit_')) {
       const charId = interaction.customId.replace('char_modal_edit_', '');
       const name = interaction.fields.getTextInputValue('char_name').trim();
@@ -477,7 +503,14 @@ export async function handleCharInteraction(interaction) {
         charId,
         {
           $set: {
-            pendingUpdate: { name, race, age, job, faction },
+            pendingUpdate: {
+              name,
+              race,
+              age,
+              job,
+              faction,
+              requestChannelId: interaction.channel.id, // จำห้องที่ลูกโรลกดขอแก้ไข
+            },
           },
         },
         { new: true }
@@ -490,7 +523,7 @@ export async function handleCharInteraction(interaction) {
       const editEmbed = new EmbedBuilder()
         .setColor(0x3b82f6)
         .setTitle('📝 คำขอแก้ไขข้อมูลตัวละคร')
-        .setDescription(`ผู้เล่น <@${userId}> ส่งคำขออัปเดตข้อมูลตัวละคร กรุณาตรวจสอบและกดยืนยัน`)
+        .setDescription(`ผู้เล่น <@${userId}> ส่งคำขออัปเดตข้อมูลตัวละครจากห้อง <#${interaction.channel.id}>`)
         .addFields(
           {
             name: '📌 ข้อมูลเดิม',
@@ -534,7 +567,7 @@ export async function handleCharInteraction(interaction) {
       });
 
       return interaction.reply({
-        content: `⏳ ส่งคำขอแก้ไขข้อมูลตัวละครไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว ข้อมูลใหม่จะมีผลทันทีเมื่อสตาฟกดอนุมัติ`,
+        content: `⏳ ส่งคำขอแก้ไขข้อมูลตัวละครเรียบร้อยแล้ว เมื่อสตาฟกดยืนยัน ระบบจะแจ้งเตือนคุณในห้องนี้`,
         flags: [MessageFlags.Ephemeral],
       });
     }

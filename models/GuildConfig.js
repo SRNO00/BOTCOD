@@ -14,7 +14,8 @@ const guildConfigSchema = new mongoose.Schema({
   staffRoleId: { type: String, required: true },
   playerRoleId: { type: String, required: true },
   phoneRoleId: { type: String, default: null }, // ยศสำหรับคนที่มีโทรศัพท์
-  approvalChannelId: { type: String, required: true },
+  approvalChannelId: { type: String, required: true }, // ห้องอนุมัติตัวละคร
+  phoneLogChannelId: { type: String, default: null }, // ห้องสำหรับบอทส่งบันทึกข้อความแชทโทรศัพท์
   currencyName: { type: String, default: 'เหรียญทอง' },
   currencyIcon: { type: String, default: '🪙' },
   rpEraLabel: { type: String, default: 'วันที่ 1 เดือน 1 ปีที่ 1' },
