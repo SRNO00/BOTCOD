@@ -78,7 +78,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isButton()) {
       if (interaction.customId === 'eco_btn_refresh') {
         const container = await buildMoneyPanel(interaction);
-        await interaction.update({ components: [container] });
+        await interaction.update({
+          components: [container],
+          flags: [MessageFlags.IsComponentsV2],
+        });
         return;
       }
 
@@ -86,7 +89,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
         const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
         if (!isStaff) {
-          return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นครับ', flags: [MessageFlags.Ephemeral] });
+          return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
         }
 
         const currencyIcon = config?.currencyIcon || '🪙';
@@ -110,7 +113,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const targetId = selectedTargets.get(interaction.user.id);
         if (!targetId) {
           return interaction.reply({
-            content: '⚠️ กรุณาเลือกชื่อตัวละครเป้าหมายในช่องด้านบนก่อนกดปุ่มครับ',
+            content: '⚠️ กรุณาเลือกชื่อตัวละครเป้าหมายในช่องด้านบนก่อนกดปุ่ม',
             flags: [MessageFlags.Ephemeral],
           });
         }
@@ -148,7 +151,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       if (isNaN(amount) || amount <= 0) {
         return interaction.reply({
-          content: '❌ กรุณากรอกจำนวนเงินเป็นตัวเลขที่มากกว่า 0 ครับ',
+          content: '❌ กรุณากรอกจำนวนเงินเป็นตัวเลขที่มากกว่า 0',
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -160,7 +163,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       // โอนเงิน
       if (action === 'btn_transfer') {
         if (targetId === interaction.user.id) {
-          return interaction.reply({ content: '❌ ไม่สามารถโอนเงินให้ตัวเองได้ครับ', flags: [MessageFlags.Ephemeral] });
+          return interaction.reply({ content: '❌ ไม่สามารถโอนเงินให้ตัวเองได้', flags: [MessageFlags.Ephemeral] });
         }
 
         const senderWallet = await CharacterWallet.findOne({
@@ -170,7 +173,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
         if (!senderWallet || senderWallet.balance < amount) {
           return interaction.reply({
-            content: `❌ ยอดเงินไม่เพียงพอครับ (คุณมี \`${(senderWallet?.balance || 0).toLocaleString()}\` ${currencyName})`,
+            content: `❌ ยอดเงินไม่เพียงพอ (คุณมี \`${(senderWallet?.balance || 0).toLocaleString()}\` ${currencyName})`,
             flags: [MessageFlags.Ephemeral],
           });
         }
@@ -184,10 +187,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
           { upsert: true }
         );
 
-        const container = await buildMoneyPanel(interaction);
-        await interaction.update({ components: [container] });
-
-        await interaction.followUp({
+        await interaction.reply({
           content: `💸 <@${interaction.user.id}> ได้ส่งมอบเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} ให้แก่ <@${targetId}>`,
         });
         return;
@@ -196,21 +196,19 @@ client.on(Events.InteractionCreate, async (interaction) => {
       // เช็กสิทธิ์สตาฟ
       const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
       if (!isStaff) {
-        return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นครับ', flags: [MessageFlags.Ephemeral] });
+        return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
       }
 
       // เพิ่มเงิน
       if (action === 'staff_add') {
-        await CharacterWallet.findOneAndUpdate(
+        const updatedWallet = await CharacterWallet.findOneAndUpdate(
           { userId: targetId, guildId: interaction.guild.id },
           { $inc: { balance: amount } },
-          { upsert: true }
+          { upsert: true, new: true }
         );
 
-        const container = await buildMoneyPanel(interaction);
-        await interaction.update({ components: [container] });
-        await interaction.followUp({
-          content: `✅ เพิ่มเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ให้แก่ <@${targetId}> เรียบร้อยแล้ว`,
+        await interaction.reply({
+          content: `✅ เพิ่มเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} ให้แก่ <@${targetId}> เรียบร้อยแล้ว (ยอดใหม่: \`${updatedWallet.balance.toLocaleString()}\`)`,
           flags: [MessageFlags.Ephemeral],
         });
         return;
@@ -230,10 +228,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
           { upsert: true }
         );
 
-        const container = await buildMoneyPanel(interaction);
-        await interaction.update({ components: [container] });
-        await interaction.followUp({
-          content: `✅ หักเงินจำนวน **${amount.toLocaleString()}** ${currencyName} จาก <@${targetId}> เรียบร้อยแล้ว (คงเหลือ \`${newBal.toLocaleString()}\`)`,
+        await interaction.reply({
+          content: `✅ หักเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} จาก <@${targetId}> เรียบร้อยแล้ว (คงเหลือ: \`${newBal.toLocaleString()}\`)`,
           flags: [MessageFlags.Ephemeral],
         });
         return;
@@ -241,6 +237,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
   } catch (error) {
     console.error('❌ Interaction Error:', error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: '❌ เกิดข้อผิดพลาดในการประมวลผล กรุณาลองใหม่อีกครั้ง',
+        flags: [MessageFlags.Ephemeral],
+      }).catch(() => {});
+    }
   }
 });
 
