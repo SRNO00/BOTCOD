@@ -286,6 +286,7 @@ export async function handleStaffInteraction(interaction) {
     }
 
     // สร้างไอเท็มใหม่ (พร้อมช่องกรอกจำนวนที่จะวางขายในร้าน)
+  // สร้างไอเท็มใหม่ (พร้อมช่องกรอกจำนวนที่จะวางขายในร้าน)
     if (interaction.customId === 'staff_item_create') {
       const modal = new ModalBuilder()
         .setCustomId('staff_modal:item:create')
@@ -294,8 +295,9 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_name')
-              .setLabel('ชื่อไอเท็ม (ใส่อิโมจิข้างหน้าได้ เช่น 🧪 ยาฟื้นฟู)')
+              .setLabel('ชื่อไอเท็ม (ใส่อิโมจิข้างหน้าได้)')
               .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น 🧪 ยาฟื้นฟู')
               .setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
@@ -308,7 +310,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_buy_price')
-              .setLabel('ราคาซื้อในร้านค้า (ใส่ 0 หากไม่วางขาย)')
+              .setLabel('ราคาซื้อในร้านค้า (0 = ไม่วางขาย)')
               .setStyle(TextInputStyle.Short)
               .setPlaceholder('100')
               .setRequired(true)
@@ -316,7 +318,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_sell_price')
-              .setLabel('ราคาขายคืนจากกระเป๋า (ใส่ 0 หากขายไม่ได้)')
+              .setLabel('ราคาขายคืน (0 = ขายไม่ได้)')
               .setStyle(TextInputStyle.Short)
               .setPlaceholder('50')
               .setRequired(true)
@@ -324,7 +326,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_stock')
-              .setLabel('จำนวนที่จะวางขายในร้าน (ใส่ -1 = ไม่จำกัด)')
+              .setLabel('จำนวนที่วางขาย (-1 = ไม่จำกัด)')
               .setStyle(TextInputStyle.Short)
               .setPlaceholder('-1 หรือ 10')
               .setValue('-1')
