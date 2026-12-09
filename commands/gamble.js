@@ -27,7 +27,6 @@ export const GAME_META = {
 };
 
 const gambleSessions = new Map();
-// เก็บห้องดวล Russian Roulette แบบ Multiplayer (key = messageId)
 const rrLobbies = new Map();
 
 function getSession(userId) {
@@ -114,9 +113,8 @@ function buildDealerHandForTarget(firstCard, targetScore) {
   return hand;
 }
 
-// สร้างหน้าต่างห้องดวล Russian Roulette แบบ Multiplayer
 function buildMultiplayerLobbyContainer(lobby, statusLog = '') {
-  const { currencyIcon, currencyName, bet, players, status, turnIndex, chamberIndex, bulletIndex } = lobby;
+  const { currencyIcon, currencyName, bet, players, status, turnIndex, chamberIndex } = lobby;
   const totalPot = bet * players.length;
 
   const playerLines = players
@@ -193,7 +191,7 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
-  const activeChar = await getActiveCharacter(guildId, userId);
+  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
@@ -256,7 +254,6 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
 
   if (!round) {
     if (gameKey === 'russian') {
-      // Russian Roulette มีทั้งเล่นคนเดียว และ ตั้งวงดวลกับคนอื่นในห้อง
       container.addActionRowComponents(
         new ActionRowBuilder().addComponents(
           new ButtonBuilder()
@@ -359,7 +356,7 @@ export async function handleGambleInteraction(interaction) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
-  const activeChar = await getActiveCharacter(guildId, userId);
+  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   if (!activeChar) {
     return interaction.reply({ content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
   }
@@ -396,7 +393,7 @@ export async function handleGambleInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // ================= 0. โหมด RUSSIAN ROULETTE MULTIPLAYER (ดวลกับคนอื่นในห้อง) =================
+    // ================= 0. โหมด RUSSIAN ROULETTE MULTIPLAYER =================
     if (interaction.customId === 'gamble_mrr_create') {
       const gCfg = getGameConfig(config, 'russian');
       const bet = Math.max(session.betAmount, gCfg.minBet);
@@ -493,7 +490,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.reply({ content: '🚫 เฉพาะคนตั้งวงเท่านั้นที่กดยกเลิกได้', flags: [MessageFlags.Ephemeral] });
       }
 
-      // คืนเงินให้ทุกคนในวง
       for (const p of lobby.players) {
         await CharacterWallet.findOneAndUpdate(
           { characterId: p.charId, guildId },
@@ -523,7 +519,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.reply({ content: '⚠️ ต้องมีผู้เล่นอย่างน้อย 2 คนจึงจะเริ่มดวลได้', flags: [MessageFlags.Ephemeral] });
       }
 
-      // สุ่มลำดับผู้เล่นและบรรจุกระสุน
       lobby.players.sort(() => Math.random() - 0.5);
       lobby.status = 'playing';
       lobby.turnIndex = 0;
@@ -557,7 +552,6 @@ export async function handleGambleInteraction(interaction) {
       if (isHit) {
         shooter.alive = false;
         logText = `💥 **ปัง!! กระสุนลั่นใส่ ${shooter.charName} (<@${shooter.userId}>) ตกรอบทันที!**`;
-        // บรรจุกระสุนใหม่สำหรับคนที่เหลือ
         lobby.chamberIndex = 0;
         lobby.bulletIndex = Math.floor(Math.random() * 6);
       } else {
@@ -567,7 +561,6 @@ export async function handleGambleInteraction(interaction) {
 
       const alivePlayers = lobby.players.filter((p) => p.alive);
 
-      // เหลือผู้รอดชีวิตคนสุดท้าย -> ชนะรับเงินกองกลางทั้งหมด
       if (alivePlayers.length === 1) {
         const winner = alivePlayers[0];
         const totalPrize = lobby.bet * lobby.players.length;
@@ -587,7 +580,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.update({ components: [winContainer], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // เลื่อนคิวไปยังผู้เล่นที่ยังมีชีวิตอยู่คนถัดไป
       let nextIdx = (lobby.turnIndex + 1) % lobby.players.length;
       while (!lobby.players[nextIdx].alive) {
         nextIdx = (nextIdx + 1) % lobby.players.length;
@@ -598,7 +590,6 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [nextContainer], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ================= ปุ่มเพิ่มเงินเดิมพัน =================
     if (interaction.customId === 'gamble_bet_increase') {
       const modal = new ModalBuilder()
         .setCustomId('gamble_modal_bet_add')
@@ -635,7 +626,7 @@ export async function handleGambleInteraction(interaction) {
       );
     };
 
-    // ================= 1. เริ่มเกมหลัก (โหมดเล่นคนเดียว) =================
+    // ================= 1. เริ่มเกมหลัก =================
     if (interaction.customId === 'gamble_btn_start') {
       if (!(await deductBet())) {
         return interaction.reply({
@@ -753,7 +744,7 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ================= 3. RUSSIAN ROULETTE (เล่นคนเดียว) =================
+    // ================= 3. RUSSIAN ROULETTE =================
     if (interaction.customId === 'gamble_rr_shoot' && session.activeRound?.type === 'russian') {
       const round = session.activeRound;
       round.shots += 1;
@@ -920,7 +911,7 @@ export default {
       });
     }
 
-    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
+    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id, interaction.member);
     if (!activeChar) {
       return interaction.reply({
         content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',

@@ -91,7 +91,7 @@ export async function buildStaffPanel(interaction) {
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดู/แก้โปรไฟล์, สเตตัส, หมายเหตุ, เงิน, เสกของ)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดู/แก้/ลบตัวละคร, สเตตัส, หมายเหตุ, เงิน, เสกของ)')
         .setMinValues(1)
         .setMaxValues(1)
     )
@@ -144,7 +144,7 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 4. แถวจัดการโปรไฟล์ผู้เล่นครบทุกช่อง
+  // 4. แถวจัดการโปรไฟล์และลบตัวละครผู้เล่น
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -162,7 +162,11 @@ export async function buildStaffPanel(interaction) {
       new ButtonBuilder()
         .setCustomId('staff_prof_note')
         .setLabel('📝 แก้หมายเหตุ')
-        .setStyle(ButtonStyle.Secondary)
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('staff_btn_delete_char')
+        .setLabel('🗑️ ลบตัวละครผู้เล่น')
+        .setStyle(ButtonStyle.Danger)
     )
   );
 
@@ -266,6 +270,40 @@ export async function handleStaffInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
+  // ขั้นที่ 1 ของการลบ: สตาฟเลือกชื่อตัวละคร -> แสดงหน้าจอยืนยันชั้นที่ 2
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_select_delete_char:')) {
+    const targetUserId = interaction.customId.replace('staff_select_delete_char:', '');
+    const targetCharId = interaction.values[0];
+
+    const char = await Character.findById(targetCharId);
+    if (!char) {
+      return interaction.update({
+        content: '⚠️ ไม่พบข้อมูลตัวละครนี้ หรือถูกลบไปแล้วครับ',
+        components: [],
+      });
+    }
+
+    const confirmRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_confirm_delete_char:${targetUserId}:${char._id}`)
+        .setLabel('⚠️ ยืนยันการลบทิ้งถาวร')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId('staff_cancel_delete_char')
+        .setLabel('❌ ยกเลิก')
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    return interaction.update({
+      content:
+        `🚨 **ยืนยันการลบตัวละคร (ชั้นที่ 2)**\n` +
+        `คุณแน่ใจหรือไม่ว่าต้องการลบตัวละคร **"${char.name}"** ของ <@${targetUserId}> ทิ้งถาวร?\n` +
+        `> • **เผ่าพันธุ์:** ${char.race || '-'} | **อาชีพ:** ${char.job || '-'} | **ฝ่าย:** ${char.faction || '-'}\n` +
+        `> ⚠️ *เมื่อกดยืนยันแล้ว ข้อมูลตัวละคร ยอดเงิน และไอเท็มในกระเป๋าของตัวละครนี้จะหายไปทั้งหมดและไม่สามารถกู้คืนได้!*`,
+      components: [confirmRow],
+    });
+  }
+
   // เลือกเกมพนันที่จะปรับเรท/เงินขั้นต่ำ
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff_gamble_select') {
     const gameKey = interaction.values[0];
@@ -305,6 +343,73 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
+    // กดปุ่ม "🗑️ ลบตัวละครผู้เล่น" -> แสดงรายชื่อตัวละครให้เลือก
+    if (interaction.customId === 'staff_btn_delete_char') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const chars = await Character.find({ guildId, userId: state.targetUserId });
+      if (!chars.length) {
+        return interaction.reply({
+          content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครในระบบให้ลบครับ`,
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      const selectMenu = new StringSelectMenuBuilder()
+        .setCustomId(`staff_select_delete_char:${state.targetUserId}`)
+        .setPlaceholder('เลือกตัวละครที่ต้องการลบ...')
+        .addOptions(
+          chars.slice(0, 25).map((c) => ({
+            label: `${c.isActive ? '🟢' : '👤'} ${c.name} (${c.status === 'approved' ? 'อนุมัติแล้ว' : 'รออนุมัติ'})`.slice(0, 100),
+            description: `เผ่า: ${c.race || '-'} | อาชีพ: ${c.job || '-'} | ฝ่าย: ${c.faction || '-'}`.slice(0, 100),
+            value: c._id.toString(),
+          }))
+        );
+
+      return interaction.reply({
+        content: `🗑️ **เลือกตัวละครของ <@${state.targetUserId}> ที่ต้องการลบ** *(ระบบจะถามยืนยันอีกครั้งก่อนลบจริง)*:`,
+        components: [new ActionRowBuilder().addComponents(selectMenu)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // ขั้นที่ 2: กดปุ่ม "⚠️ ยืนยันการลบทิ้งถาวร"
+    if (interaction.customId.startsWith('staff_confirm_delete_char:')) {
+      const [, targetUserId, targetCharId] = interaction.customId.split(':');
+
+      const char = await Character.findById(targetCharId);
+      if (!char) {
+        return interaction.update({
+          content: '⚠️ ไม่พบข้อมูลตัวละครนี้ หรือถูกลบไปแล้วครับ',
+          components: [],
+        });
+      }
+
+      const deletedName = char.name;
+
+      await CharacterWallet.deleteOne({ characterId: char._id, guildId });
+      await PlayerInventory.deleteOne({ characterId: char._id, guildId });
+      await Character.findByIdAndDelete(char._id);
+
+      // ตั้งตัวละครอื่นที่อนุมัติแล้วของผู้เล่นให้เป็นตัวหลักแทน (ถ้ามีเหลือ)
+      await getActiveCharacter(guildId, targetUserId);
+
+      return interaction.update({
+        content: `✅ สตาฟ (<@${userId}>) ได้ยืนยันและลบตัวละคร **"${deletedName}"** ของ <@${targetUserId}> ออกจากระบบเรียบร้อยแล้ว!`,
+        components: [],
+      });
+    }
+
+    // กดปุ่ม "❌ ยกเลิก" การลบตัวละคร
+    if (interaction.customId === 'staff_cancel_delete_char') {
+      return interaction.update({
+        content: '❎ ยกเลิกการลบตัวละครเรียบร้อยแล้ว (ข้อมูลตัวละครยังคงอยู่ตามปกติ)',
+        components: [],
+      });
+    }
+
     // เปิดหน้าต่างเลือกเกมพนันเพื่อปรับเรทและขั้นต่ำ
     if (interaction.customId === 'staff_gamble_menu') {
       const lines = Object.entries(GAME_META).map(([key, info]) => {
@@ -732,7 +837,7 @@ export async function handleStaffInteraction(interaction) {
 
     if (['staff_inv_give', 'staff_inv_remove'].includes(interaction.customId)) {
       if (!state.targetUserId) {
-        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ก่อน', flags: [MessageFlags.Ephemeral] });
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
       }
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ก่อน', flags: [MessageFlags.Ephemeral] });

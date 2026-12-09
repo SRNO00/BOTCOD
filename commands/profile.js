@@ -37,12 +37,12 @@ export function formatRoleplayClock(config) {
   return `🕰️ **${config.rpEraLabel || dateStr}** | เวลา **\`${timeStr}\`** น. *(${speedText})*`;
 }
 
-export async function buildProfilePanel(interaction, targetCharacter = null, isStaffInspect = false) {
+export async function buildProfilePanel(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
   const config = await GuildConfig.findOne({ guildId });
 
-  const char = targetCharacter || (await getActiveCharacter(guildId, userId));
+  const char = await getActiveCharacter(guildId, userId, interaction.member);
   const clockText = formatRoleplayClock(config);
 
   const profileBody =
@@ -61,59 +61,57 @@ export async function buildProfilePanel(interaction, targetCharacter = null, isS
     `> ${char.note || 'ไม่มีหมายเหตุ'}`;
 
   const container = new ContainerBuilder()
-    .setAccentColor(isStaffInspect ? 0xf59e0b : 0x06b6d4)
+    .setAccentColor(0x06b6d4)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(profileBody));
 
-  // หากเป็นหน้าต่างของเจ้าของตัวละคร ให้แสดงเมนูเลือกใช้ไอเท็มเพิ่มสเตตัสได้ทันที
-  if (!isStaffInspect) {
-    const inv = await PlayerInventory.findOne({ characterId: char._id, guildId }).populate('items.itemId');
-    const usableItems = (inv?.items || []).filter(
-      (e) => e.itemId && e.quantity > 0 && ((e.itemId.hpBonus || 0) !== 0 || (e.itemId.mpBonus || 0) !== 0)
-    );
+  // แสดงเมนูเลือกใช้ไอเท็มเพิ่มสเตตัสในกระเป๋า
+  const inv = await PlayerInventory.findOne({ characterId: char._id, guildId }).populate('items.itemId');
+  const usableItems = (inv?.items || []).filter(
+    (e) => e.itemId && e.quantity > 0 && ((e.itemId.hpBonus || 0) !== 0 || (e.itemId.mpBonus || 0) !== 0)
+  );
 
-    const selectedId = profileSelectedItem.get(userId);
-    const validSelected = usableItems.find((e) => e.itemId._id.toString() === selectedId);
-    if (!validSelected) profileSelectedItem.delete(userId);
+  const selectedId = profileSelectedItem.get(userId);
+  const validSelected = usableItems.find((e) => e.itemId._id.toString() === selectedId);
+  if (!validSelected) profileSelectedItem.delete(userId);
 
-    container.addSeparatorComponents(
-      new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-    );
+  container.addSeparatorComponents(
+    new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
+  );
 
-    if (usableItems.length > 0) {
-      const select = new StringSelectMenuBuilder()
-        .setCustomId('profile_select_item')
-        .setPlaceholder('เลือกไอเท็มเพิ่มสเตตัสในกระเป๋า...')
-        .addOptions(
-          usableItems.slice(0, 25).map((e) => {
-            const it = e.itemId;
-            const bonusParts = [];
-            if (it.hpBonus) bonusParts.push(`HP ${it.hpBonus > 0 ? '+' : ''}${it.hpBonus}`);
-            if (it.mpBonus) bonusParts.push(`MP ${it.mpBonus > 0 ? '+' : ''}${it.mpBonus}`);
-            return {
-              label: `${it.icon || '🧪'} ${it.name} (x${e.quantity}) [${bonusParts.join(', ')}]`.slice(0, 100),
-              description: (it.description || 'ไอเท็มเพิ่มสเตตัส').slice(0, 100),
-              value: it._id.toString(),
-              default: it._id.toString() === selectedId,
-            };
-          })
-        );
-      container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
-    }
-
-    container.addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('profile_btn_refresh')
-          .setLabel('🔄 รีเฟรชเวลาและสเตตัส')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId('profile_btn_use_item')
-          .setLabel('🧪 กดใช้ไอเท็มเพิ่มสเตตัส')
-          .setStyle(ButtonStyle.Success)
-          .setDisabled(!validSelected)
-      )
-    );
+  if (usableItems.length > 0) {
+    const select = new StringSelectMenuBuilder()
+      .setCustomId('profile_select_item')
+      .setPlaceholder('เลือกไอเท็มเพิ่มสเตตัสในกระเป๋า...')
+      .addOptions(
+        usableItems.slice(0, 25).map((e) => {
+          const it = e.itemId;
+          const bonusParts = [];
+          if (it.hpBonus) bonusParts.push(`HP ${it.hpBonus > 0 ? '+' : ''}${it.hpBonus}`);
+          if (it.mpBonus) bonusParts.push(`MP ${it.mpBonus > 0 ? '+' : ''}${it.mpBonus}`);
+          return {
+            label: `${it.icon || '🧪'} ${it.name} (x${e.quantity}) [${bonusParts.join(', ')}]`.slice(0, 100),
+            description: (it.description || 'ไอเท็มเพิ่มสเตตัส').slice(0, 100),
+            value: it._id.toString(),
+            default: it._id.toString() === selectedId,
+          };
+        })
+      );
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
   }
+
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('profile_btn_refresh')
+        .setLabel('🔄 รีเฟรชเวลาและสเตตัส')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('profile_btn_use_item')
+        .setLabel('🧪 กดใช้ไอเท็มเพิ่มสเตตัส')
+        .setStyle(ButtonStyle.Success)
+        .setDisabled(!validSelected)
+    )
+  );
 
   return container;
 }
@@ -165,7 +163,7 @@ export async function handleProfileInteraction(interaction) {
       return interaction.reply({ content: '❌ กรุณาระบุจำนวนเป็นตัวเลขมากกว่า 0', flags: [MessageFlags.Ephemeral] });
     }
 
-    const activeChar = await getActiveCharacter(guildId, userId);
+    const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
     if (!activeChar) {
       return interaction.reply({ content: '⚠️ ไม่พบตัวละครที่กำลังใช้งาน', flags: [MessageFlags.Ephemeral] });
     }
@@ -212,7 +210,10 @@ export default {
     .setDescription('ดูนาฬิกาเฉพาะของโรล โปรไฟล์ตัวละคร และค่าสเตตัส'),
 
   async execute(interaction) {
-    const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
+    const guildId = interaction.guild.id;
+    const userId = interaction.user.id;
+    const config = await GuildConfig.findOne({ guildId });
+
     if (!config || !config.staffRoleId || !config.playerRoleId) {
       return interaction.reply({
         content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
@@ -230,7 +231,7 @@ export default {
       });
     }
 
-    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
+    const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
     if (!activeChar) {
       return interaction.reply({
         content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/ตัวละคร`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',

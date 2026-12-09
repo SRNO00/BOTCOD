@@ -65,7 +65,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     await rest.put(Routes.applicationCommands(readyClient.user.id), {
       body: commandData,
     });
-    console.log('✅ ลงทะเบียนคำสั่งครบทุกคำสั่ง (รวม /แชท) เรียบร้อย!');
+    console.log('✅ ลงทะเบียนคำสั่งครบทุกคำสั่งเรียบร้อย!');
   } catch (error) {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
@@ -174,12 +174,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const currencyIcon = config?.currencyIcon || '🪙';
       const currencyName = config?.currencyName || 'เหรียญทอง';
 
-      const senderChar = await getActiveCharacter(guildId, interaction.user.id);
+      const senderChar = await getActiveCharacter(guildId, interaction.user.id, interaction.member);
       if (!senderChar) {
         return interaction.reply({ content: '❌ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
       }
 
-      const targetChar = await getActiveCharacter(guildId, targetUserId);
+      const targetMember = await interaction.guild.members.fetch(targetUserId).catch(() => null);
+      const targetChar = await getActiveCharacter(guildId, targetUserId, targetMember);
       if (!targetChar) {
         return interaction.reply({
           content: `❌ <@${targetUserId}> ยังไม่มีตัวละครที่ผ่านการอนุมัติ`,

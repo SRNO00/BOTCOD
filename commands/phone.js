@@ -179,7 +179,7 @@ export async function handlePhoneInteraction(interaction) {
       return interaction.reply({ content: '⚠️ ไม่พบข้อมูลผู้เล่นในเซิร์ฟเวอร์', flags: [MessageFlags.Ephemeral] });
     }
 
-    // เช็กว่าทั้งคนตอบกลับและคนรับปลายทางต้องมียศโทรศัพท์ทั้งคู่
+    // เช็กว่าทั้งคนตอบกลับและคนรับปลายทางต้องมียศโทรศัพท์ (หรือเป็นสตาฟ)
     if (!canUsePhone(senderMember, config)) {
       return interaction.reply({
         content: '📵 คุณไม่มีโทรศัพท์! (ต้องมียศโทรศัพท์จึงจะตอบกลับข้อความได้)',
@@ -193,8 +193,9 @@ export async function handlePhoneInteraction(interaction) {
       });
     }
 
-    const senderChar = await getActiveCharacter(guildId, senderMember.id);
-    const targetChar = await getActiveCharacter(guildId, targetMember.id);
+    // ส่ง senderMember และ targetMember เข้าไปด้วย เพื่อให้สตาฟที่ยังไม่มีตัวละครใช้งานได้ทันที
+    const senderChar = await getActiveCharacter(guildId, senderMember.id, senderMember);
+    const targetChar = await getActiveCharacter(guildId, targetMember.id, targetMember);
     if (!senderChar || !targetChar) {
       return interaction.reply({ content: '⚠️ ไม่พบข้อมูลตัวละครของผู้ส่งหรือผู้รับ', flags: [MessageFlags.Ephemeral] });
     }
@@ -260,7 +261,7 @@ export default {
       });
     }
 
-    // 1. เช็กฝั่งผู้ส่งว่ามียศโทรศัพท์หรือไม่
+    // 1. เช็กฝั่งผู้ส่งว่ามียศโทรศัพท์ (หรือเป็นสตาฟ) หรือไม่
     if (!canUsePhone(interaction.member, config)) {
       return interaction.reply({
         content: `📵 คุณไม่มีโทรศัพท์! (ต้องมี <@&${config.phoneRoleId}> จึงจะส่งข้อความได้)`,
@@ -281,7 +282,7 @@ export default {
       return interaction.reply({ content: '⚠️ ไม่พบผู้รับในเซิร์ฟเวอร์นี้', flags: [MessageFlags.Ephemeral] });
     }
 
-    // 2. เช็กฝั่งผู้รับว่ามียศโทรศัพท์หรือไม่ (ถ้าคนหนึ่งมี อีกคนต้องมีด้วย)
+    // 2. เช็กฝั่งผู้รับว่ามียศโทรศัพท์ (หรือเป็นสตาฟ) หรือไม่
     if (!canUsePhone(targetMember, config)) {
       return interaction.reply({
         content: `📵 ไม่สามารถส่งข้อความหา <@${targetUser.id}> ได้ เนื่องจากอีกฝ่ายไม่มีโทรศัพท์ (ต้องมี <@&${config.phoneRoleId}> ทั้งคู่จึงจะติดต่อกันได้)`,
@@ -289,7 +290,8 @@ export default {
       });
     }
 
-    const senderChar = await getActiveCharacter(guildId, userId);
+    // ส่ง interaction.member และ targetMember เข้าไปด้วย เพื่อให้สตาฟที่ยังไม่มีตัวละครใช้งานได้ทันที
+    const senderChar = await getActiveCharacter(guildId, userId, interaction.member);
     if (!senderChar) {
       return interaction.reply({
         content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',
@@ -297,7 +299,7 @@ export default {
       });
     }
 
-    const targetChar = await getActiveCharacter(guildId, targetUser.id);
+    const targetChar = await getActiveCharacter(guildId, targetUser.id, targetMember);
     if (!targetChar) {
       return interaction.reply({
         content: `⚠️ <@${targetUser.id}> ยังไม่มีตัวละครที่ผ่านการอนุมัติ`,

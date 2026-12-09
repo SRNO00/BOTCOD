@@ -36,7 +36,8 @@ export async function buildShopPanel(interaction) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
-  const activeChar = await getActiveCharacter(guildId, userId);
+// เปลี่ยนจาก getActiveCharacter(guildId, userId) เป็น:
+const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 

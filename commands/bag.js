@@ -36,7 +36,7 @@ export async function buildBagPanel(interaction) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
-  const activeChar = await getActiveCharacter(guildId, userId);
+  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
 
   let inv = await PlayerInventory.findOne({ characterId: activeChar._id, guildId }).populate('items.itemId');
   if (!inv) {
@@ -178,7 +178,7 @@ export async function handleBagInteraction(interaction) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
-  const activeChar = await getActiveCharacter(guildId, userId);
+  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
 
   if (interaction.isStringSelectMenu() && interaction.customId === 'bag_select_item') {
     state.selectedItemId = interaction.values[0];
@@ -329,7 +329,8 @@ export async function handleBagInteraction(interaction) {
         return interaction.reply({ content: '❌ กรุณาเลือกผู้รับโอน', flags: [MessageFlags.Ephemeral] });
       }
 
-      const targetChar = await getActiveCharacter(guildId, targetUserId);
+      const targetMember = await interaction.guild.members.fetch(targetUserId).catch(() => null);
+      const targetChar = await getActiveCharacter(guildId, targetUserId, targetMember);
       if (!targetChar) {
         return interaction.reply({ content: `❌ <@${targetUserId}> ยังไม่มีตัวละครที่ผ่านการอนุมัติ`, flags: [MessageFlags.Ephemeral] });
       }
@@ -387,7 +388,7 @@ export default {
       });
     }
 
-    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
+    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id, interaction.member);
     if (!activeChar) {
       return interaction.reply({
         content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/ตัวละคร`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
