@@ -23,7 +23,6 @@ const MONGO_URI = process.env.MONGO_URI;
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-// รวมคำสั่งทั้งหมด (รวม /ping เดิมของคุณไว้ด้วย)
 const pingCommand = {
   data: new SlashCommandBuilder().setName('ping').setDescription('เช็กสถานะการตอบสนองของบอท'),
   async execute(interaction) {
@@ -145,7 +144,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     // 4. ยืนยันตัวเลขใน Modal
     if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_eco_')) {
-      const [, actionPart1, actionPart2, targetId] = interaction.customId.split('_');
+      const [, , actionPart1, actionPart2, targetId] = interaction.customId.split('_');
       const action = `${actionPart1}_${actionPart2}`;
       const amount = parseInt(interaction.fields.getTextInputValue('amount_input'), 10);
 
