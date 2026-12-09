@@ -19,7 +19,6 @@ import Character from '../models/Character.js';
 import CharacterWallet from '../models/CharacterWallet.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 
-// ดึงเฉพาะตัวละครที่ผ่านการอนุมัติแล้วและกำลังใช้งานอยู่
 export async function getActiveCharacter(guildId, userId) {
   let active = await Character.findOne({ guildId, userId, status: 'approved', isActive: true });
   if (!active) {
@@ -36,8 +35,6 @@ export async function buildCharPanel(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
 
-  const config = await GuildConfig.findOne({ guildId });
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
   const chars = await Character.find({ guildId, userId });
   const approvedChars = chars.filter((c) => c.status === 'approved');
   const activeChar = await getActiveCharacter(guildId, userId);
@@ -66,17 +63,15 @@ export async function buildCharPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // Dropdown สลับตัวละคร (แสดงเฉพาะตัวละครที่อนุมัติแล้ว)
   if (approvedChars.length > 0) {
     const select = new StringSelectMenuBuilder()
       .setCustomId('char_select_switch')
       .setPlaceholder('เลือกตัวละครที่อนุมัติแล้วเพื่อสลับมาเล่น...')
       .addOptions(
         approvedChars.slice(0, 25).map((c) => ({
-          label: `${c.name}${c.isActive ? ' (กำลังเล่นอยู่)' : ''}`,
-          description: c.bio.slice(0, 80),
+          label: `${c.isActive ? '🟢' : '👤'} ${c.name}${c.isActive ? ' (กำลังเล่นอยู่)' : ''}`.slice(0, 100),
+          description: (c.bio || 'ไม่มีข้อมูล').slice(0, 100),
           value: c._id.toString(),
-          emoji: c.isActive ? '🟢' : '👤',
           default: c.isActive,
         }))
       );
@@ -102,21 +97,6 @@ export async function buildCharPanel(interaction) {
     )
   );
 
-  if (isStaff) {
-    container
-      .addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-      )
-      .addActionRowComponents(
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('char_staff_list')
-            .setLabel('📜 [สตาฟ] ดูรายชื่อตัวละครที่อนุมัติแล้วทั้งหมด')
-            .setStyle(ButtonStyle.Secondary)
-        )
-      );
-  }
-
   return container;
 }
 
@@ -126,7 +106,6 @@ export async function handleCharInteraction(interaction) {
   const config = await GuildConfig.findOne({ guildId });
   const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
 
-  // 1. สลับตัวละครที่เล่นอยู่
   if (interaction.isStringSelectMenu() && interaction.customId === 'char_select_switch') {
     const targetCharId = interaction.values[0];
     await Character.updateMany({ guildId, userId }, { $set: { isActive: false } });
@@ -136,28 +115,25 @@ export async function handleCharInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
-  // 2. กดปุ่มต่างๆ
   if (interaction.isButton()) {
-    // สตาฟกดอนุมัติตัวละคร
+    // สตาฟกดอนุมัติตัวละครจากห้องอนุมัติ
     if (interaction.customId.startsWith('char_approve_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดอนุมัติได้', flags: [MessageFlags.Ephemeral] });
 
       const charId = interaction.customId.replace('char_approve_', '');
       const char = await Character.findById(charId);
       if (!char) {
-        return interaction.reply({ content: '⚠️ ไม่พบข้อมูลคำขอตัวละครนี้แล้ว (อาจถูกปฏิเสธไปแล้ว)', flags: [MessageFlags.Ephemeral] });
+        return interaction.reply({ content: '⚠️ ไม่พบข้อมูลคำขอตัวละครนี้แล้ว', flags: [MessageFlags.Ephemeral] });
       }
       if (char.status === 'approved') {
         return interaction.reply({ content: 'ℹ️ ตัวละครนี้ได้รับการอนุมัติไปแล้ว', flags: [MessageFlags.Ephemeral] });
       }
 
-      // ตั้งตัวละครที่เพิ่งอนุมัติเป็นตัวละคร Active ให้ผู้เล่น
       await Character.updateMany({ guildId, userId: char.userId }, { $set: { isActive: false } });
       char.status = 'approved';
       char.isActive = true;
       await char.save();
 
-      // สร้างกระเป๋าเงินและกระเป๋าไอเท็มเริ่มต้นให้ตัวละคร
       await CharacterWallet.findOneAndUpdate(
         { characterId: char._id, guildId },
         { $setOnInsert: { userId: char.userId, balance: 0 } },
@@ -182,12 +158,12 @@ export async function handleCharInteraction(interaction) {
 
       await interaction.update({ embeds: [approvedEmbed], components: [] });
       await interaction.followUp({
-        content: `🎉 <@${char.userId}> ตัวละคร **${char.name}** ของคุณได้รับการอนุมัติจากสตาฟแล้ว! สามารถใช้คำสั่ง \`/wallet\`, \`/bag\` และ \`/shop\` ได้ทันที`,
+        content: `🎉 <@${char.userId}> ตัวละคร **${char.name}** ของคุณได้รับการอนุมัติจากสตาฟแล้ว! สามารถใช้คำสั่ง \`/กระเป๋าเงิน\`, \`/กระเป๋า\` และ \`/ร้านค้า\` ได้ทันที`,
       });
       return;
     }
 
-    // สตาฟกดปฏิเสธตัวละคร
+    // สตาฟกดปฏิเสธตัวละครจากห้องอนุมัติ
     if (interaction.customId.startsWith('char_reject_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดปฏิเสธได้', flags: [MessageFlags.Ephemeral] });
 
@@ -210,12 +186,11 @@ export async function handleCharInteraction(interaction) {
 
       await interaction.update({ embeds: [rejectedEmbed], components: [] });
       await interaction.followUp({
-        content: `⚠️ <@${char.userId}> คำขอลงทะเบียนตัวละคร **${char.name}** ไม่ผ่านการอนุมัติ กรุณาแก้ไขข้อมูลและส่งคำขอใหม่ใน \`/char\``,
+        content: `⚠️ <@${char.userId}> คำขอลงทะเบียนตัวละคร **${char.name}** ไม่ผ่านการอนุมัติ กรุณาแก้ไขข้อมูลและส่งคำขอใหม่ใน \`/ตัวละคร\``,
       });
       return;
     }
 
-    // ลงทะเบียนตัวละครใหม่
     if (interaction.customId === 'char_btn_create') {
       const modal = new ModalBuilder()
         .setCustomId('char_modal_create')
@@ -241,7 +216,6 @@ export async function handleCharInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // แก้ไขตัวละครปัจจุบัน
     if (interaction.customId === 'char_btn_edit') {
       const activeChar = await getActiveCharacter(guildId, userId);
       if (!activeChar) {
@@ -272,7 +246,6 @@ export async function handleCharInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ลบตัวละครปัจจุบัน
     if (interaction.customId === 'char_btn_delete') {
       const activeChar = await getActiveCharacter(guildId, userId);
       if (!activeChar) {
@@ -288,27 +261,8 @@ export async function handleCharInteraction(interaction) {
       const container = await buildCharPanel(interaction);
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
-
-    // สตาฟดูรายชื่อตัวละครทั้งหมดในเซิร์ฟเวอร์
-    if (interaction.customId === 'char_staff_list') {
-      if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
-
-      const allChars = await Character.find({ guildId, status: 'approved' });
-      const lines = allChars.map(
-        (c, idx) =>
-          `**${idx + 1}.** ${c.isActive ? '🟢' : '⚪'} **${c.name}** — ผู้เล่น: <@${c.userId}>`
-      );
-
-      return interaction.reply({
-        content: lines.length
-          ? `📜 **รายชื่อตัวละครที่อนุมัติแล้วทั้งหมด (${allChars.length} ตัว)**\n${lines.join('\n')}`
-          : 'ยังไม่มีตัวละครที่อนุมัติในเซิร์ฟเวอร์นี้',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
   }
 
-  // 3. รับค่าจาก Modal
   if (interaction.isModalSubmit()) {
     if (interaction.customId === 'char_modal_create') {
       const name = interaction.fields.getTextInputValue('char_name').trim();
@@ -317,12 +271,11 @@ export async function handleCharInteraction(interaction) {
       const approvalChannel = interaction.guild.channels.cache.get(config?.approvalChannelId);
       if (!approvalChannel) {
         return interaction.reply({
-          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/setup` ใหม่ก่อน',
+          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อน',
           flags: [MessageFlags.Ephemeral],
         });
       }
 
-      // สร้างตัวละครในสถานะรอสตาฟอนุมัติ (pending)
       const newChar = await Character.create({
         guildId,
         userId,
@@ -383,14 +336,14 @@ export async function handleCharInteraction(interaction) {
 
 export default {
   data: new SlashCommandBuilder()
-    .setName('char')
+    .setName('ตัวละคร')
     .setDescription('ลงทะเบียนตัวละครและสลับตัวละครที่กำลังเล่น'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
     if (!config || !config.staffRoleId || !config.playerRoleId || !config.approvalChannelId) {
       return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/setup` เพื่อเลือกยศสตาฟ ยศผู้เล่น และห้องอนุมัติตัวละครก่อน',
+        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }

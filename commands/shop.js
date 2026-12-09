@@ -19,51 +19,63 @@ import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 import { getActiveCharacter } from './char.js';
 
-const shopSelectedMap = new Map();
+const ITEMS_PER_PAGE = 10;
+const shopState = new Map();
+
+function getState(userId) {
+  if (!shopState.has(userId)) shopState.set(userId, { page: 0 });
+  return shopState.get(userId);
+}
 
 export async function buildShopPanel(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
-  const selectedItemId = shopSelectedMap.get(userId);
+  const state = getState(userId);
 
   const config = await GuildConfig.findOne({ guildId });
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
 
   const activeChar = await getActiveCharacter(guildId, userId);
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
-  const items = await ShopItem.find(isStaff ? { guildId } : { guildId, inShop: true });
+  const items = await ShopItem.find({ guildId, inShop: true });
 
-  const listText = items.length
-    ? items
-        .map((it) => {
-          const statusTag = !it.inShop ? ' *(ซ่อนจากหน้าร้าน)*' : '';
-          return `• ${it.icon} **${it.name}** — ${currencyIcon} \`${it.buyPrice.toLocaleString()}\` ${currencyName}${statusTag}`;
-        })
+  // คำนวณหน้า (หน้าละ 10 ชิ้น)
+  const totalPages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
+  if (state.page >= totalPages) state.page = totalPages - 1;
+  if (state.page < 0) state.page = 0;
+
+  const startIdx = state.page * ITEMS_PER_PAGE;
+  const pageItems = items.slice(startIdx, startIdx + ITEMS_PER_PAGE);
+
+  const listText = pageItems.length
+    ? pageItems
+        .map(
+          (it, i) =>
+            `**${startIdx + i + 1}.** ${it.icon} **${it.name}** — ${currencyIcon} \`${it.buyPrice.toLocaleString()}\` ${currencyName}`
+        )
         .join('\n')
     : '*ยังไม่มีสินค้าวางจำหน่ายในร้านค้าขณะนี้*';
 
   let detailText = '';
-  const selectedItem = items.find((it) => it._id.toString() === selectedItemId);
+  const selectedItem = items.find((it) => it._id.toString() === state.selectedItemId);
   if (selectedItem) {
     detailText =
       `\n\n📌 **รายละเอียดสินค้า:** ${selectedItem.icon} **${selectedItem.name}**\n` +
       `> ${selectedItem.description}\n` +
       `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName}`;
   } else {
-    shopSelectedMap.delete(userId);
+    state.selectedItemId = null;
   }
 
   const container = new ContainerBuilder()
     .setAccentColor(0xf59e0b)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `### 🏪 ร้านค้าประจำเซิร์ฟเวอร์\n` +
-          `🎭 ตัวละครที่กำลังซื้อ: **${activeChar.name}**\n` +
-          `💰 เงินในกระเป๋าตัวละคร: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n\n` +
+        `### 🏪 ร้านค้าประจำเซิร์ฟเวอร์ (หน้า ${state.page + 1}/${totalPages})\n` +
+          `🎭 ตัวละครที่กำลังซื้อ: **${activeChar.name}** | เงินคงเหลือ: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n\n` +
           `${listText}${detailText}`
       )
     )
@@ -71,16 +83,17 @@ export async function buildShopPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  if (items.length > 0) {
+  // Dropdown เลือกสินค้าเฉพาะ 10 ชิ้นในหน้านี้
+  if (pageItems.length > 0) {
     const selectMenu = new StringSelectMenuBuilder()
       .setCustomId('shop_select_item')
-      .setPlaceholder('เลือกสินค้าเพื่อดูรายละเอียดและสั่งซื้อ...')
+      .setPlaceholder('เลือกสินค้าในหน้านี้เพื่อดูรายละเอียดและสั่งซื้อ...')
       .addOptions(
-        items.slice(0, 25).map((it) => ({
+        pageItems.map((it) => ({
           label: `${it.icon || '📦'} ${it.name} (${it.buyPrice.toLocaleString()} ${currencyName})`.slice(0, 100),
           description: (it.description || 'ไม่มีคำอธิบาย').slice(0, 100),
           value: it._id.toString(),
-          default: it._id.toString() === selectedItemId,
+          default: it._id.toString() === state.selectedItemId,
         }))
       );
     container.addActionRowComponents(new ActionRowBuilder().addComponents(selectMenu));
@@ -89,38 +102,26 @@ export async function buildShopPanel(interaction) {
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId('shop_page_prev')
+        .setLabel('◀️ ก่อนหน้า')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(state.page <= 0),
+      new ButtonBuilder()
+        .setCustomId('shop_page_next')
+        .setLabel('ถัดไป ▶️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(state.page >= totalPages - 1),
+      new ButtonBuilder()
         .setCustomId('shop_btn_refresh')
-        .setLabel('🔄 รีเฟรชร้านค้า')
+        .setLabel('🔄 รีเฟรช')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('shop_btn_buy')
         .setLabel('🛒 ซื้อสินค้าที่เลือก')
         .setStyle(ButtonStyle.Success)
-        .setDisabled(!selectedItem || !selectedItem.inShop)
+        .setDisabled(!selectedItem)
     )
   );
-
-  if (isStaff) {
-    container
-      .addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-      )
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# 🛠️ จัดการร้านค้า (สตาฟ)`))
-      .addActionRowComponents(
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('shop_staff_toggle')
-            .setLabel('👁️ เปิด/ปิดวางขายชิ้นนี้')
-            .setStyle(ButtonStyle.Primary)
-            .setDisabled(!selectedItem),
-          new ButtonBuilder()
-            .setCustomId('shop_staff_delete')
-            .setLabel('🗑️ ลบไอเท็มออกจากระบบ')
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(!selectedItem)
-        )
-      );
-  }
 
   return container;
 }
@@ -128,33 +129,44 @@ export async function buildShopPanel(interaction) {
 export async function handleShopInteraction(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
+  const state = getState(userId);
   const config = await GuildConfig.findOne({ guildId });
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
 
   const activeChar = await getActiveCharacter(guildId, userId);
 
   if (interaction.isStringSelectMenu() && interaction.customId === 'shop_select_item') {
-    shopSelectedMap.set(userId, interaction.values[0]);
+    state.selectedItemId = interaction.values[0];
     const container = await buildShopPanel(interaction);
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
   if (interaction.isButton()) {
+    if (interaction.customId === 'shop_page_prev') {
+      state.page = Math.max(0, state.page - 1);
+      const container = await buildShopPanel(interaction);
+      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    }
+
+    if (interaction.customId === 'shop_page_next') {
+      state.page += 1;
+      const container = await buildShopPanel(interaction);
+      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    }
+
     if (interaction.customId === 'shop_btn_refresh') {
       const container = await buildShopPanel(interaction);
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    const selectedId = shopSelectedMap.get(userId);
-    if (!selectedId) {
-      return interaction.reply({ content: '⚠️ กรุณาเลือกสินค้าในรายการก่อน', flags: [MessageFlags.Ephemeral] });
-    }
-
     if (interaction.customId === 'shop_btn_buy') {
+      if (!state.selectedItemId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกสินค้าในรายการก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+
       const modal = new ModalBuilder()
-        .setCustomId(`shop_modal_buy_${selectedId}`)
+        .setCustomId(`shop_modal:buy:${state.selectedItemId}`)
         .setTitle('🛒 ระบุจำนวนสินค้าที่ต้องการซื้อ')
         .addComponents(
           new ActionRowBuilder().addComponents(
@@ -168,33 +180,14 @@ export async function handleShopInteraction(interaction) {
         );
       return interaction.showModal(modal);
     }
-
-    if (interaction.customId === 'shop_staff_toggle') {
-      if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
-      const item = await ShopItem.findById(selectedId);
-      if (item) {
-        item.inShop = !item.inShop;
-        await item.save();
-      }
-      const container = await buildShopPanel(interaction);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    if (interaction.customId === 'shop_staff_delete') {
-      if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
-      await ShopItem.findByIdAndDelete(selectedId);
-      shopSelectedMap.delete(userId);
-      const container = await buildShopPanel(interaction);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
   }
 
-  if (interaction.isModalSubmit() && interaction.customId.startsWith('shop_modal_buy_')) {
+  if (interaction.isModalSubmit() && interaction.customId.startsWith('shop_modal:')) {
     if (!activeChar) {
-      return interaction.reply({ content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/char` ก่อน', flags: [MessageFlags.Ephemeral] });
+      return interaction.reply({ content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
     }
 
-    const itemId = interaction.customId.replace('shop_modal_buy_', '');
+    const [, , itemId] = interaction.customId.split(':');
     const qty = parseInt(interaction.fields.getTextInputValue('qty_input'), 10);
     if (isNaN(qty) || qty <= 0) {
       return interaction.reply({ content: '❌ กรุณาระบุจำนวนเป็นตัวเลขมากกว่า 0', flags: [MessageFlags.Ephemeral] });
@@ -241,14 +234,14 @@ export async function handleShopInteraction(interaction) {
 
 export default {
   data: new SlashCommandBuilder()
-    .setName('shop')
+    .setName('ร้านค้า')
     .setDescription('เปิดร้านค้าประจำเซิร์ฟเวอร์'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
     if (!config || !config.staffRoleId || !config.playerRoleId) {
       return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/setup` ก่อน',
+        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -266,7 +259,7 @@ export default {
     const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
     if (!activeChar) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อนครับ',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/ตัวละคร`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }

@@ -21,7 +21,6 @@ export async function buildMoneyPanel(interaction) {
   const config = await GuildConfig.findOne({ guildId });
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
 
   const activeChar = await getActiveCharacter(guildId, userId);
 
@@ -35,13 +34,13 @@ export async function buildMoneyPanel(interaction) {
     });
   }
 
-  const container = new ContainerBuilder()
-    .setAccentColor(isStaff ? 0xf59e0b : 0x3b82f6)
+  return new ContainerBuilder()
+    .setAccentColor(0x3b82f6)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `### ${currencyIcon} กระเป๋าเงินของตัวละคร: ${activeChar.name}\n` +
           `💰 **ยอดคงเหลือ:** \`${wallet.balance.toLocaleString()}\` ${currencyName}\n` +
-          `-# ผู้เล่น: ${interaction.member.displayName} | สถานะ: ${isStaff ? '🛡️ สตาฟ' : '🎭 ผู้เล่นโรลเพลย์'}`
+          `-# ผู้เล่น: ${interaction.member.displayName}`
       )
     )
     .addSeparatorComponents(
@@ -51,7 +50,7 @@ export async function buildMoneyPanel(interaction) {
       new ActionRowBuilder().addComponents(
         new UserSelectMenuBuilder()
           .setCustomId('eco_select_target')
-          .setPlaceholder('เลือกผู้เล่นเป้าหมาย (ระบบจะโอนเข้าตัวละครที่อีกฝ่ายกำลังเล่นอยู่)')
+          .setPlaceholder('เลือกผู้เล่นเป้าหมายที่ต้องการโอนเงินให้...')
           .setMinValues(1)
           .setMaxValues(1)
       )
@@ -68,46 +67,18 @@ export async function buildMoneyPanel(interaction) {
           .setStyle(ButtonStyle.Success)
       )
     );
-
-  if (isStaff) {
-    container
-      .addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-      )
-      .addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(`-# 🛠️ แผงควบคุมสำหรับสตาฟ`)
-      )
-      .addActionRowComponents(
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('eco_staff_view_all')
-            .setLabel('📜 ดูยอดเงินทุกตัวละคร')
-            .setStyle(ButtonStyle.Primary),
-          new ButtonBuilder()
-            .setCustomId('eco_staff_add')
-            .setLabel('➕ เพิ่มเงิน')
-            .setStyle(ButtonStyle.Success),
-          new ButtonBuilder()
-            .setCustomId('eco_staff_remove')
-            .setLabel('➖ ลบเงิน')
-            .setStyle(ButtonStyle.Danger)
-        )
-      );
-  }
-
-  return container;
 }
 
 export default {
   data: new SlashCommandBuilder()
-    .setName('wallet')
+    .setName('กระเป๋าเงิน')
     .setDescription('เปิดหน้าต่างกระเป๋าเงินของตัวละครปัจจุบัน'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
     if (!config || !config.staffRoleId || !config.playerRoleId) {
       return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/setup` ก่อน',
+        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -125,7 +96,7 @@ export default {
     const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
     if (!activeChar) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/ตัวละคร`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }

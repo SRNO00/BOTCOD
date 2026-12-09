@@ -18,6 +18,7 @@ import charCommand, { handleCharInteraction, getActiveCharacter } from './comman
 import walletCommand, { buildMoneyPanel } from './commands/wallet.js';
 import bagCommand, { handleBagInteraction } from './commands/bag.js';
 import shopCommand, { handleShopInteraction } from './commands/shop.js';
+import staffCommand, { handleStaffInteraction } from './commands/staff.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
@@ -27,9 +28,9 @@ const MONGO_URI = process.env.MONGO_URI;
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
 const pingCommand = {
-  data: new SlashCommandBuilder().setName('ping').setDescription('เช็กสถานะการตอบสนองของบอท'),
+  data: new SlashCommandBuilder().setName('เช็กบอท').setDescription('เช็กสถานะการตอบสนองของบอท'),
   async execute(interaction) {
-    await interaction.reply('Pong!');
+    await interaction.reply('บอทออนไลน์ปกติครับ! 🟢');
   },
 };
 
@@ -40,6 +41,7 @@ commands.set(charCommand.data.name, charCommand);
 commands.set(walletCommand.data.name, walletCommand);
 commands.set(bagCommand.data.name, bagCommand);
 commands.set(shopCommand.data.name, shopCommand);
+commands.set(staffCommand.data.name, staffCommand);
 
 const selectedTargets = new Map();
 
@@ -57,7 +59,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     await rest.put(Routes.applicationCommands(readyClient.user.id), {
       body: commandData,
     });
-    console.log('✅ ลงทะเบียนคำสั่ง /ping, /setup, /char, /wallet, /bag และ /shop เรียบร้อย!');
+    console.log('✅ ลงทะเบียนคำสั่งภาษาไทยครบทุกคำสั่งเรียบร้อย!');
   } catch (error) {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
@@ -72,32 +74,34 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 2. ส่งต่อ Interaction ของระบบตัวละคร (/char)
+    // 2. ส่งต่อ Interaction ของแต่ละระบบ
     if (interaction.customId?.startsWith('char_')) {
       await handleCharInteraction(interaction);
       return;
     }
 
-    // 3. ส่งต่อ Interaction ของระบบกระเป๋า (/bag)
     if (interaction.customId?.startsWith('bag_')) {
       await handleBagInteraction(interaction);
       return;
     }
 
-    // 4. ส่งต่อ Interaction ของระบบร้านค้า (/shop)
     if (interaction.customId?.startsWith('shop_')) {
       await handleShopInteraction(interaction);
       return;
     }
 
-    // 5. เลือกผู้เล่นใน Dropdown ของ /wallet
+    if (interaction.customId?.startsWith('staff_')) {
+      await handleStaffInteraction(interaction);
+      return;
+    }
+
+    // 3. ระบบโอนเงินของ /กระเป๋าเงิน
     if (interaction.isUserSelectMenu() && interaction.customId === 'eco_select_target') {
       selectedTargets.set(interaction.user.id, interaction.values[0]);
       await interaction.deferUpdate();
       return;
     }
 
-    // 6. กดปุ่มต่างๆ ของ /wallet
     if (interaction.isButton()) {
       if (interaction.customId === 'eco_btn_refresh') {
         const container = await buildMoneyPanel(interaction);
@@ -108,37 +112,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
 
-      if (interaction.customId === 'eco_staff_view_all') {
-        const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
-        const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
-        if (!isStaff) {
-          return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
-        }
-
-        const currencyIcon = config?.currencyIcon || '🪙';
-        const currencyName = config?.currencyName || 'เหรียญทอง';
-        const allWallets = await CharacterWallet.find({ guildId: interaction.guild.id })
-          .populate('characterId')
-          .sort({ balance: -1 });
-
-        const validWallets = allWallets.filter((w) => w.characterId);
-        const listText = validWallets.length
-          ? validWallets
-              .map(
-                (w, idx) =>
-                  `**${idx + 1}.** **${w.characterId.name}** (<@${w.userId}>) — ${currencyIcon} \`${w.balance.toLocaleString()}\` ${currencyName}`
-              )
-              .join('\n')
-          : 'ยังไม่มีข้อมูลกระเป๋าเงินในเซิร์ฟเวอร์นี้';
-
-        await interaction.reply({
-          content: `📜 **บัญชีรายชื่อการเงินทุกตัวละคร (${validWallets.length} ตัว)**\n${listText}`,
-          flags: [MessageFlags.Ephemeral],
-        });
-        return;
-      }
-
-      if (['eco_btn_transfer', 'eco_staff_add', 'eco_staff_remove'].includes(interaction.customId)) {
+      if (interaction.customId === 'eco_btn_transfer') {
         const targetUserId = selectedTargets.get(interaction.user.id);
         if (!targetUserId) {
           return interaction.reply({
@@ -147,15 +121,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
           });
         }
 
-        const titles = {
-          eco_btn_transfer: '💸 โอนเงินให้ตัวละครอื่น',
-          eco_staff_add: '➕ [สตาฟ] เพิ่มเงินเข้ากระเป๋า',
-          eco_staff_remove: '➖ [สตาฟ] ลบเงินออกจากกระเป๋า',
-        };
-
         const modal = new ModalBuilder()
-          .setCustomId(`modal_${interaction.customId}_${targetUserId}`)
-          .setTitle(titles[interaction.customId])
+          .setCustomId(`eco_modal:transfer:${targetUserId}`)
+          .setTitle('💸 โอนเงินให้ตัวละครอื่น')
           .addComponents(
             new ActionRowBuilder().addComponents(
               new TextInputBuilder()
@@ -172,10 +140,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
     }
 
-    // 7. ยืนยันตัวเลขใน Modal ของ /wallet
-    if (interaction.isModalSubmit() && interaction.customId.startsWith('modal_eco_')) {
-      const [, , actionPart1, actionPart2, targetUserId] = interaction.customId.split('_');
-      const action = `${actionPart1}_${actionPart2}`;
+    if (interaction.isModalSubmit() && interaction.customId.startsWith('eco_modal:transfer:')) {
+      const targetUserId = interaction.customId.replace('eco_modal:transfer:', '');
       const amount = parseInt(interaction.fields.getTextInputValue('amount_input'), 10);
 
       if (isNaN(amount) || amount <= 0) {
@@ -190,6 +156,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const currencyIcon = config?.currencyIcon || '🪙';
       const currencyName = config?.currencyName || 'เหรียญทอง';
 
+      const senderChar = await getActiveCharacter(guildId, interaction.user.id);
+      if (!senderChar) {
+        return interaction.reply({ content: '❌ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+
       const targetChar = await getActiveCharacter(guildId, targetUserId);
       if (!targetChar) {
         return interaction.reply({
@@ -198,84 +169,35 @@ client.on(Events.InteractionCreate, async (interaction) => {
         });
       }
 
-      // โอนเงิน
-      if (action === 'btn_transfer') {
-        const senderChar = await getActiveCharacter(guildId, interaction.user.id);
-        if (!senderChar) {
-          return interaction.reply({ content: '❌ กรุณาลงทะเบียนตัวละครด้วย `/char` ก่อน', flags: [MessageFlags.Ephemeral] });
-        }
-        if (senderChar._id.toString() === targetChar._id.toString()) {
-          return interaction.reply({ content: '❌ ไม่สามารถโอนเงินให้ตัวละครเดียวกันได้', flags: [MessageFlags.Ephemeral] });
-        }
-
-        const senderWallet = await CharacterWallet.findOne({
-          characterId: senderChar._id,
-          guildId,
-        });
-
-        if (!senderWallet || senderWallet.balance < amount) {
-          return interaction.reply({
-            content: `❌ ยอดเงินของ **${senderChar.name}** ไม่เพียงพอ (มี \`${(senderWallet?.balance || 0).toLocaleString()}\` ${currencyName})`,
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-
-        senderWallet.balance -= amount;
-        await senderWallet.save();
-
-        await CharacterWallet.findOneAndUpdate(
-          { characterId: targetChar._id, guildId },
-          { $inc: { balance: amount }, $setOnInsert: { userId: targetUserId } },
-          { upsert: true }
-        );
-
-        await interaction.reply({
-          content: `💸 **${senderChar.name}** (<@${interaction.user.id}>) ได้ส่งมอบเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} ให้แก่ **${targetChar.name}** (<@${targetUserId}>)`,
-        });
-        return;
+      if (senderChar._id.toString() === targetChar._id.toString()) {
+        return interaction.reply({ content: '❌ ไม่สามารถโอนเงินให้ตัวละครเดียวกันได้', flags: [MessageFlags.Ephemeral] });
       }
 
-      // เช็กสิทธิ์สตาฟ
-      const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
-      if (!isStaff) {
-        return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้น', flags: [MessageFlags.Ephemeral] });
-      }
+      const senderWallet = await CharacterWallet.findOne({
+        characterId: senderChar._id,
+        guildId,
+      });
 
-      // เพิ่มเงิน
-      if (action === 'staff_add') {
-        const updatedWallet = await CharacterWallet.findOneAndUpdate(
-          { characterId: targetChar._id, guildId },
-          { $inc: { balance: amount }, $setOnInsert: { userId: targetUserId } },
-          { upsert: true, new: true }
-        );
-
-        await interaction.reply({
-          content: `✅ เพิ่มเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} ให้แก่ตัวละคร **${targetChar.name}** (<@${targetUserId}>) เรียบร้อยแล้ว (ยอดใหม่: \`${updatedWallet.balance.toLocaleString()}\`)`,
+      if (!senderWallet || senderWallet.balance < amount) {
+        return interaction.reply({
+          content: `❌ ยอดเงินของ **${senderChar.name}** ไม่เพียงพอ (มี \`${(senderWallet?.balance || 0).toLocaleString()}\` ${currencyName})`,
           flags: [MessageFlags.Ephemeral],
         });
-        return;
       }
 
-      // ลบเงิน
-      if (action === 'staff_remove') {
-        const targetWallet = await CharacterWallet.findOne({
-          characterId: targetChar._id,
-          guildId,
-        });
-        const newBal = Math.max(0, (targetWallet?.balance || 0) - amount);
+      senderWallet.balance -= amount;
+      await senderWallet.save();
 
-        await CharacterWallet.findOneAndUpdate(
-          { characterId: targetChar._id, guildId },
-          { $set: { balance: newBal }, $setOnInsert: { userId: targetUserId } },
-          { upsert: true }
-        );
+      await CharacterWallet.findOneAndUpdate(
+        { characterId: targetChar._id, guildId },
+        { $inc: { balance: amount }, $setOnInsert: { userId: targetUserId } },
+        { upsert: true }
+      );
 
-        await interaction.reply({
-          content: `✅ หักเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} จากตัวละคร **${targetChar.name}** (<@${targetUserId}>) เรียบร้อยแล้ว (คงเหลือ: \`${newBal.toLocaleString()}\`)`,
-          flags: [MessageFlags.Ephemeral],
-        });
-        return;
-      }
+      await interaction.reply({
+        content: `💸 **${senderChar.name}** (<@${interaction.user.id}>) ได้ส่งมอบเงินจำนวน **${amount.toLocaleString()}** ${currencyName} ${currencyIcon} ให้แก่ **${targetChar.name}** (<@${targetUserId}>)`,
+      });
+      return;
     }
   } catch (error) {
     console.error('❌ Interaction Error:', error);
