@@ -92,10 +92,9 @@ export async function buildBagPanel(interaction) {
       .setPlaceholder('เลือกไอเท็มในกระเป๋าเพื่อดูรายละเอียด / ใช้งาน...')
       .addOptions(
         validItems.slice(0, 25).map((entry) => ({
-          label: `${entry.itemId.name} (x${entry.quantity})`,
-          description: entry.itemId.description.slice(0, 80),
+          label: `${entry.itemId.icon || '📦'} ${entry.itemId.name} (x${entry.quantity})`.slice(0, 100),
+          description: (entry.itemId.description || 'ไม่มีคำอธิบาย').slice(0, 100),
           value: entry.itemId._id.toString(),
-          emoji: entry.itemId.icon || '📦',
           default: entry.itemId._id.toString() === state.selectedItemId,
         }))
       );
@@ -331,10 +330,9 @@ export async function handleBagInteraction(interaction) {
         .setPlaceholder('เลือกไอเท็มที่ต้องการดำเนินการ...')
         .addOptions(
           allItems.slice(0, 25).map((item) => ({
-            label: item.name,
+            label: `${item.icon || '📦'} ${item.name}`.slice(0, 100),
             description: `ซื้อ: ${item.buyPrice} | ขาย: ${item.sellPrice}`,
             value: item._id.toString(),
-            emoji: item.icon || '📦',
           }))
         );
 
@@ -587,7 +585,7 @@ export default {
     const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
     if (!activeChar) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อนครับ',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }

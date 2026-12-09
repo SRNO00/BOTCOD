@@ -77,10 +77,9 @@ export async function buildShopPanel(interaction) {
       .setPlaceholder('เลือกสินค้าเพื่อดูรายละเอียดและสั่งซื้อ...')
       .addOptions(
         items.slice(0, 25).map((it) => ({
-          label: `${it.name} (${it.buyPrice.toLocaleString()} ${currencyName})`,
-          description: it.description.slice(0, 80),
+          label: `${it.icon || '📦'} ${it.name} (${it.buyPrice.toLocaleString()} ${currencyName})`.slice(0, 100),
+          description: (it.description || 'ไม่มีคำอธิบาย').slice(0, 100),
           value: it._id.toString(),
-          emoji: it.icon || '📦',
           default: it._id.toString() === selectedItemId,
         }))
       );
@@ -267,7 +266,7 @@ export default {
     const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
     if (!activeChar) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อน',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาพิมพ์คำสั่ง **`/char`** เพื่อลงทะเบียนและรอสตาฟอนุมัติก่อนครับ',
         flags: [MessageFlags.Ephemeral],
       });
     }
