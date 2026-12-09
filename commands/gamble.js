@@ -56,7 +56,6 @@ export function getGameConfig(config, gameKey) {
   };
 }
 
-// ฟังก์ชันช่วยเหลือสำหรับไพ่
 const SUITS = ['♠️', '♥️', '♦️', '♣️'];
 const RANKS = [
   { label: 'A', val: 11, num: 1 },
@@ -74,10 +73,11 @@ const RANKS = [
   { label: 'K', val: 10, num: 13 },
 ];
 
-function drawCard() {
+function drawCard(minNum = 1, maxNum = 13) {
+  const pool = RANKS.filter((r) => r.num >= minNum && r.num <= maxNum);
+  const chosen = pool[Math.floor(Math.random() * pool.length)] || RANKS[6];
   const s = SUITS[Math.floor(Math.random() * SUITS.length)];
-  const r = RANKS[Math.floor(Math.random() * RANKS.length)];
-  return { text: `${r.label}${s}`, val: r.val, num: r.num };
+  return { text: `${chosen.label}${s}`, val: chosen.val, num: chosen.num };
 }
 
 function calcBjScore(cards) {
@@ -88,6 +88,29 @@ function calcBjScore(cards) {
     aces -= 1;
   }
   return total;
+}
+
+// สร้างชุดไพ่เจ้ามือให้ได้แต้มเป้าหมายที่กำหนดอย่างสมจริง
+function buildDealerHandForTarget(firstCard, targetScore) {
+  const hand = [firstCard];
+  let current = calcBjScore(hand);
+  let guard = 0;
+
+  while (current < targetScore && guard < 10) {
+    guard++;
+    const diff = targetScore - current;
+    if (diff >= 11) {
+      hand.push(drawCard(1, 1)); // จั่ว A (11)
+    } else if (diff >= 10) {
+      hand.push(drawCard(10, 13)); // จั่ว 10/J/Q/K
+    } else if (diff >= 2) {
+      hand.push(drawCard(diff, diff)); // จั่วเลขที่พอดีกับแต้มที่ขาด
+    } else {
+      hand.push(drawCard(2, 3));
+    }
+    current = calcBjScore(hand);
+  }
+  return hand;
 }
 
 export async function buildGamblePanel(interaction, resultBanner = '') {
@@ -107,7 +130,6 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
   const meta = GAME_META[gameKey];
   const gCfg = getGameConfig(config, gameKey);
 
-  // ปรับยอดเดิมพันเริ่มต้นให้ไม่ต่ำกว่าขั้นต่ำของเกมนั้น
   if (session.betAmount < gCfg.minBet) {
     session.betAmount = gCfg.minBet;
   }
@@ -116,13 +138,9 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
     `### 🎲 คาสิโนโรลเพลย์ — ${meta.icon} ${meta.name}\n` +
     `🎭 ตัวละคร: **${activeChar.name}** | ยอดเงินคงเหลือ: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n` +
     `> *${meta.desc}*\n` +
-    `> ขั้นต่ำ: \`${gCfg.minBet.toLocaleString()}\` ${currencyName} | ตัวคูณชนะ: **\`${gCfg.payoutMultiplier}x\`** | เงินเดิมพันรอบนี้: ${currencyIcon} **\`${session.betAmount.toLocaleString()}\`** ${currencyName}`;
-
-  if (resultBanner) {
-    bodyText += `\n\n${resultBanner}`;
+    `> ขั้นต่ำ: \`${gCfg.minBet.toLocaleString()}\` ${currencyName} | ตัวคูณชนะ: **\`${gCfg.payoutMultiplier}x\`** | เงินเดิมพันรอบนี้: ${currencyIcon} **\`${session.betAmount.toLocaleString()}\`** ${currencyName}`;  if (resultBanner) { bodyText += `\n\n${resultBanner}`;
   }
 
-  // แสดงสถานะระหว่างเล่นรอบพิเศษ (Blackjack / Russian Roulette / Hi-Low)
   const round = session.activeRound;
   if (round) {
     if (round.type === 'blackjack') {
@@ -148,7 +166,6 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // เมนูเลือกเกม (ล็อกไว้ถ้ากำลังเล่นค้างรอบ)
   const gameSelect = new StringSelectMenuBuilder()
     .setCustomId('gamble_select_game')
     .setPlaceholder('เลือกเกมพนันที่ต้องการเล่น...')
@@ -163,9 +180,7 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
     );
   container.addActionRowComponents(new ActionRowBuilder().addComponents(gameSelect));
 
-  // ปุ่มควบคุมตามสถานะเกม
   if (!round) {
-    // 1. แถวเพิ่มเงินเดิมพัน (ลูกโรลเพิ่มได้ได้อย่างเดียว ลดไม่ได้) + ปุ่มเริ่มเล่น
     if (gameKey === 'roulette') {
       container.addActionRowComponents(
         new ActionRowBuilder().addComponents(
@@ -257,24 +272,22 @@ export async function handleGambleInteraction(interaction) {
     return interaction.reply({ content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
   }
 
-  // เปลี่ยนเกม
   if (interaction.isStringSelectMenu() && interaction.customId === 'gamble_select_game') {
     if (session.activeRound) {
       return interaction.reply({ content: '⚠️ กรุณาเล่นรอบปัจจุบันให้จบก่อนเปลี่ยนเกม', flags: [MessageFlags.Ephemeral] });
     }
     session.selectedGame = interaction.values[0];
     const gCfg = getGameConfig(config, session.selectedGame);
-    session.betAmount = gCfg.minBet; // รีเซ็ตเป็นขั้นต่ำของเกมใหม่
+    session.betAmount = gCfg.minBet;
     const container = await buildGamblePanel(interaction);
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
-  // Modal เพิ่มเงินเดิมพัน (เพิ่มได้อย่างเดียว ลดไม่ได้)
   if (interaction.isModalSubmit() && interaction.customId === 'gamble_modal_bet_add') {
     const addAmount = parseInt(interaction.fields.getTextInputValue('add_bet_input'), 10);
     if (isNaN(addAmount) || addAmount <= 0) {
       return interaction.reply({
-        content: '❌ กรุณากรอกจำนวนเงินที่ต้องการเพิ่มเป็นตัวเลขมากกว่า 0 (สามารถเพิ่มเงินเดิมพันได้อย่างเดียว)',
+        content: '❌ กรุณากรอกจำนวนเงินที่ต้องการเพิ่มเป็นตัวเลขมากกว่า 0',
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -291,7 +304,6 @@ export async function handleGambleInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // ปุ่มเพิ่มเงินเดิมพัน
     if (interaction.customId === 'gamble_bet_increase') {
       const modal = new ModalBuilder()
         .setCustomId('gamble_modal_bet_add')
@@ -312,18 +324,14 @@ export async function handleGambleInteraction(interaction) {
     const gCfg = getGameConfig(config, session.selectedGame);
     const bet = Math.max(session.betAmount, gCfg.minBet);
 
-    // ฟังก์ชันหักเงินเดิมพันตอนเริ่มรอบ
     const deductBet = async () => {
       const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
-      if (!wallet || wallet.balance < bet) {
-        return false;
-      }
+      if (!wallet || wallet.balance < bet) return false;
       wallet.balance -= bet;
       await wallet.save();
       return true;
     };
 
-    // ฟังก์ชันจ่ายรางวัล
     const addReward = async (amount) => {
       await CharacterWallet.findOneAndUpdate(
         { characterId: activeChar._id, guildId },
@@ -332,7 +340,7 @@ export async function handleGambleInteraction(interaction) {
       );
     };
 
-    // ================= 1. เริ่มเกมหลัก (Blackjack / Slot / Russian / HiLow) =================
+    // ================= 1. เริ่มเกมหลัก =================
     if (interaction.customId === 'gamble_btn_start') {
       if (!(await deductBet())) {
         return interaction.reply({
@@ -375,47 +383,34 @@ export async function handleGambleInteraction(interaction) {
 
       // --- BLACKJACK ---
       if (session.selectedGame === 'blackjack') {
-        const pCards = [drawCard(), drawCard()];
-        const dCards = [drawCard(), drawCard()];
-        const pScore = calcBjScore(pCards);
-
-        if (pScore === 21) {
-          const winMoney = Math.floor(bet * gCfg.payoutMultiplier);
-          await addReward(winMoney);
-          session.betAmount = gCfg.minBet;
-          const container = await buildGamblePanel(
-            interaction,
-            `🃏 **BLACKJACK 21 แต้มทันที!** (${pCards.map((c) => c.text).join(' ')})\n🎉 ชนะรับเงินรางวัล ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName}!`
-          );
-          return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-        }
-
-        session.activeRound = { type: 'blackjack', bet, playerCards: pCards, dealerCards: dCards };
+        const pCards = [drawCard(2, 13), drawCard(2, 13)]; // แจกไพ่เริ่มต้นไม่ให้ติด 21 ทันที
+        const dFirst = drawCard(6, 13); // ไพ่หงายเจ้ามือ
+        session.activeRound = { type: 'blackjack', bet, playerCards: pCards, dealerCards: [dFirst] };
         const container = await buildGamblePanel(interaction);
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
       // --- RUSSIAN ROULETTE ---
       if (session.selectedGame === 'russian') {
-        const bulletChamber = Math.floor(Math.random() * 6) + 1;
-        session.activeRound = { type: 'russian', bet, shots: 0, bulletChamber };
-        const container = await buildGamblePanel(interaction, '🔫 บรรจุกระสุน 1 นัดลงในลูกโม่ 6 ช่องแล้ว... กด **เหนี่ยวไก** เพื่อวัดดวง!');
+        session.activeRound = { type: 'russian', bet, shots: 0 };
+        const container = await buildGamblePanel(interaction, '🔫 บรรจุกระสุนลงในลูกโม่ 6 ช่องแล้ว... กด **เหนี่ยวไก** เพื่อวัดดวง!');
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
       // --- LOWER OR HIGHER ---
       if (session.selectedGame === 'hilow') {
-        const firstCard = drawCard();
+        // สุ่มไพ่ใบแรกระหว่าง 2 ถึง Q (ไม่ให้เป็น A หรือ K เพื่อไม่ให้ทายทางเดียว 100%)
+        const firstCard = drawCard(2, 12);
         session.activeRound = { type: 'hilow', bet, firstCard };
         const container = await buildGamblePanel(interaction);
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
     }
 
-    // ================= 2. ปุ่มเล่นระหว่างรอบ BLACKJACK =================
+    // ================= 2. BLACKJACK =================
     if (interaction.customId === 'gamble_bj_hit' && session.activeRound?.type === 'blackjack') {
       const round = session.activeRound;
-      round.playerCards.push(drawCard());
+      round.playerCards.push(drawCard(1, 13));
       const pScore = calcBjScore(round.playerCards);
 
       if (pScore > 21) {
@@ -435,22 +430,25 @@ export async function handleGambleInteraction(interaction) {
     if (interaction.customId === 'gamble_bj_stand' && session.activeRound?.type === 'blackjack') {
       const round = session.activeRound;
       const pScore = calcBjScore(round.playerCards);
-      while (calcBjScore(round.dealerCards) < 17) {
-        round.dealerCards.push(drawCard());
-      }
-      // ปรับสมดุลตาม winRate ที่สตาฟตั้ง
-      let dScore = calcBjScore(round.dealerCards);
-      const forceWin = Math.random() * 100 < gCfg.winRate;
-      if (!forceWin && dScore < pScore && pScore <= 20) {
-        round.dealerCards = [{ text: '10♠️', val: 10, num: 10 }, { text: `${Math.min(11, pScore + 1 - 10)}♥️`, val: Math.min(11, pScore + 1 - 10), num: 10 }];
-        dScore = calcBjScore(round.dealerCards);
+      const isWin = Math.random() * 100 < gCfg.winRate;
+
+      let dCards;
+      if (isWin) {
+        // ผู้เล่นชนะ: ให้เจ้ามือได้แต้มต่ำกว่าผู้เล่น (เช่น 17 ถึง pScore - 1) หรือ Bust (22-24)
+        const targetLoseScore = pScore > 17 ? pScore - 1 : 23;
+        dCards = buildDealerHandForTarget(round.dealerCards[0], targetLoseScore);
+      } else {
+        // เจ้ามือชนะ: ให้เจ้ามือได้แต้มมากกว่าผู้เล่น (ไม่เกิน 21)
+        const targetWinScore = Math.min(21, Math.max(17, pScore + 1));
+        dCards = buildDealerHandForTarget(round.dealerCards[0], targetWinScore);
       }
 
+      const dScore = calcBjScore(dCards);
       session.activeRound = null;
       session.betAmount = gCfg.minBet;
 
       let banner =
-        `🃏 **ไพ่คุณ:** ${round.playerCards.map((c) => `\`${c.text}\``).join(' ')} (**${pScore}**) vs **เจ้ามือ:** ${round.dealerCards.map((c) => `\`${c.text}\``).join(' ')} (**${dScore}**)\n`;
+        `🃏 **ไพ่คุณ:** ${round.playerCards.map((c) => `\`${c.text}\``).join(' ')} (**${pScore}**) vs **เจ้ามือ:** ${dCards.map((c) => `\`${c.text}\``).join(' ')} (**${dScore}**)\n`;
 
       if (dScore > 21 || pScore > dScore) {
         const winMoney = Math.floor(round.bet * gCfg.payoutMultiplier);
@@ -467,192 +465,14 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ================= 3. ปุ่มเล่นระหว่างรอบ RUSSIAN ROULETTE =================
+    // ================= 3. RUSSIAN ROULETTE =================
     if (interaction.customId === 'gamble_rr_shoot' && session.activeRound?.type === 'russian') {
       const round = session.activeRound;
       round.shots += 1;
-      const survived = Math.random() * 100 < gCfg.winRate && round.shots !== round.bulletChamber;
+      const survived = Math.random() * 100 < gCfg.winRate;
 
       if (!survived) {
         session.activeRound = null;
         session.betAmount = gCfg.minBet;
         const container = await buildGamblePanel(
           interaction,
-          `💥 **ปัง!! กระสุนลั่นในนัดที่ ${round.shots}!**\n💀 คุณแพ้เกม เสียเดิมพัน \`${round.bet.toLocaleString()}\` ${currencyName}`
-        );
-        return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-      }
-
-      if (round.shots >= 5) {
-        const mult = Number((1 + 5 * (gCfg.payoutMultiplier - 1)).toFixed(2));
-        const winMoney = Math.floor(round.bet * mult);
-        await addReward(winMoney);
-        session.activeRound = null;
-        session.betAmount = gCfg.minBet;
-        const container = await buildGamblePanel(
-          interaction,
-          `🏆 **รอดครบทั้ง 5 นัด!** รับรางวัลสูงสุด ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName} *(${mult}x)*!`
-        );
-        return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-      }
-
-      const container = await buildGamblePanel(interaction, `😮‍💨 *แชะ!* นัดที่ **${round.shots}** ว่างเปล่า! คุณรอดชีวิต`);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    if (interaction.customId === 'gamble_rr_cashout' && session.activeRound?.type === 'russian') {
-      const round = session.activeRound;
-      const mult = Number((1 + round.shots * (gCfg.payoutMultiplier - 1)).toFixed(2));
-      const winMoney = Math.floor(round.bet * mult);
-      await addReward(winMoney);
-      session.activeRound = null;
-      session.betAmount = gCfg.minBet;
-
-      const container = await buildGamblePanel(
-        interaction,
-        `💰 **ถอนตัวสำเร็จ!** รอดไป \`${round.shots}\` นัด รับเงินรางวัล ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName}!`
-      );
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    // ================= 4. ปุ่มเล่นระหว่างรอบ LOWER OR HIGHER =================
-    if (['gamble_hl_high', 'gamble_hl_low'].includes(interaction.customId) && session.activeRound?.type === 'hilow') {
-      const round = session.activeRound;
-      const guessHigh = interaction.customId === 'gamble_hl_high';
-      const isWin = Math.random() * 100 < gCfg.winRate;
-
-      let nextCard = drawCard();
-      if (isWin) {
-        if (guessHigh && nextCard.num <= round.firstCard.num) {
-          nextCard = { text: 'K♠️', val: 10, num: 13 };
-        } else if (!guessHigh && nextCard.num >= round.firstCard.num) {
-          nextCard = { text: 'A♦️', val: 11, num: 1 };
-        }
-      } else {
-        if (guessHigh && nextCard.num > round.firstCard.num) {
-          nextCard = { text: '2♣️', val: 2, num: 2 };
-        } else if (!guessHigh && nextCard.num < round.firstCard.num) {
-          nextCard = { text: 'Q♥️', val: 10, num: 12 };
-        }
-      }
-
-      session.activeRound = null;
-      session.betAmount = gCfg.minBet;
-
-      let banner = `🎴 ไพ่ใบแรก: \`${round.firstCard.text}\` ➔ ไพ่ใบที่สอง: \`${nextCard.text}\`\n`;
-      if (isWin) {
-        const winMoney = Math.floor(round.bet * gCfg.payoutMultiplier);
-        await addReward(winMoney);
-        banner += `🎉 **ทายถูก!** รับเงินรางวัล ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName}!`;
-      } else {
-        banner += `💀 **ทายผิด!** เสียเดิมพัน \`${round.bet.toLocaleString()}\` ${currencyName}`;
-      }
-
-      const container = await buildGamblePanel(interaction, banner);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    // ================= 5. เกม ROULETTE =================
-    if (interaction.customId.startsWith('gamble_play_roulette_')) {
-      if (!(await deductBet())) {
-        return interaction.reply({
-          content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอสำหรับเดิมพัน \`${bet.toLocaleString()}\` ${currencyName}`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-
-      const choice = interaction.customId.replace('gamble_play_roulette_', '');
-      const isWin = Math.random() * 100 < gCfg.winRate;
-      let resultColor = choice;
-      if (!isWin) {
-        resultColor = choice === 'red' ? 'black' : 'red';
-      }
-      const colorMap = { red: '🔴 สีแดง', black: '⚫ สีดำ', green: '🟢 เลข 0' };
-
-      session.betAmount = gCfg.minBet;
-      let banner = `🎡 วงล้อหยุดที่: **${colorMap[resultColor]}** *(คุณแทง ${colorMap[choice]})*\n`;
-      if (isWin) {
-        const mult = choice === 'green' ? gCfg.payoutMultiplier * 2.5 : gCfg.payoutMultiplier;
-        const winMoney = Math.floor(bet * mult);
-        await addReward(winMoney);
-        banner += `🎉 **ชนะเดิมพัน!** รับเงินรางวัล ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName}!`;
-      } else {
-        banner += `💀 **แพ้เดิมพัน!** เสียเงิน \`${bet.toLocaleString()}\` ${currencyName}`;
-      }
-
-      const container = await buildGamblePanel(interaction, banner);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    // ================= 6. เกม RACE (แข่งม้า) =================
-    if (interaction.customId.startsWith('gamble_play_race_')) {
-      if (!(await deductBet())) {
-        return interaction.reply({
-          content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอสำหรับเดิมพัน \`${bet.toLocaleString()}\` ${currencyName}`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
-
-      const pickedHorse = parseInt(interaction.customId.replace('gamble_play_race_', ''), 10);
-      const isWin = Math.random() * 100 < gCfg.winRate;
-      let winnerHorse = pickedHorse;
-      if (!isWin) {
-        const others = [1, 2, 3, 4].filter((n) => n !== pickedHorse);
-        winnerHorse = others[Math.floor(Math.random() * others.length)];
-      }
-
-      session.betAmount = gCfg.minBet;
-      let banner = `🏇 **ผลการแข่งม้า:** ม้าหมายเลข **#${winnerHorse}** เข้าเส้นชัยเป็นอันดับ 1! *(คุณเชียร์ม้า #${pickedHorse})*\n`;
-      if (isWin) {
-        const winMoney = Math.floor(bet * gCfg.payoutMultiplier);
-        await addReward(winMoney);
-        banner += `🎉 **ม้าของคุณเข้าวิน!** รับเงินรางวัล ${currencyIcon} **\`${winMoney.toLocaleString()}\`** ${currencyName}!`;
-      } else {
-        banner += `💀 **ม้าของคุณแพ้!** เสียเดิมพัน \`${bet.toLocaleString()}\` ${currencyName}`;
-      }
-
-      const container = await buildGamblePanel(interaction, banner);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    }
-  }
-}
-
-export default {
-  data: new SlashCommandBuilder()
-    .setName('พนัน')
-    .setDescription('เล่นเกมพนันทั้ง 6 เกม (Blackjack, Slot, Russian Roulette, Hi-Low, Roulette, Race)'),
-
-  async execute(interaction) {
-    const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
-    if (!config || !config.staffRoleId || !config.playerRoleId) {
-      return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const isStaff = interaction.member.roles.cache.has(config.staffRoleId);
-    const isPlayer = interaction.member.roles.cache.has(config.playerRoleId);
-
-    if (!isStaff && !isPlayer) {
-      return interaction.reply({
-        content: `🚫 เฉพาะผู้ที่มี **ยศผู้เล่น** (<@&${config.playerRoleId}>) หรือ **ยศสตาฟ** เท่านั้นที่เล่นได้`,
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id);
-    if (!activeChar) {
-      return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const container = await buildGamblePanel(interaction);
-    return interaction.reply({
-      components: [container],
-      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
-    });
-  },
-};
