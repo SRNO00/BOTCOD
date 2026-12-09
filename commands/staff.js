@@ -90,7 +90,7 @@ export async function buildStaffPanel(interaction) {
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดูโปรไฟล์ / แก้สเตตัส / หมายเหตุ / เงิน / เสกของ)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดู/แก้โปรไฟล์, สเตตัส, หมายเหตุ, เงิน, เสกของ)')
         .setMinValues(1)
         .setMaxValues(1)
     )
@@ -139,7 +139,7 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 4. แถวจัดการโปรไฟล์ สเตตัส หมายเหตุ และการเงินผู้เล่น
+  // 4. แถวจัดการโปรไฟล์ผู้เล่นครบทุกช่อง (ดูโปรไฟล์ / แก้ข้อมูลพื้นฐาน / แก้ HP-MP / แก้หมายเหตุ)
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -147,21 +147,17 @@ export async function buildStaffPanel(interaction) {
         .setLabel('🪪 ดูโปรไฟล์ผู้เล่น')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
+        .setCustomId('staff_prof_info')
+        .setLabel('✏️ แก้ข้อมูลโปรไฟล์')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
         .setCustomId('staff_prof_stat')
         .setLabel('📊 แก้สเตตัส HP/MP')
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('staff_prof_note')
-        .setLabel('📝 เพิ่ม/แก้หมายเหตุ')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId('staff_money_add')
-        .setLabel('➕ เพิ่มเงิน')
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId('staff_money_remove')
-        .setLabel('➖ ลบเงิน')
-        .setStyle(ButtonStyle.Danger)
+        .setLabel('📝 แก้หมายเหตุ')
+        .setStyle(ButtonStyle.Secondary)
     )
   );
 
@@ -195,19 +191,33 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 6. แถวเสก/ลบไอเท็ม และดูภาพรวมทั้งเซิร์ฟเวอร์
+  // 6. แถวจัดการเงินและเสก/ลบไอเท็มผู้เล่น
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId('staff_money_add')
+        .setLabel('➕ เพิ่มเงิน')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('staff_money_remove')
+        .setLabel('➖ ลบเงิน')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
         .setCustomId('staff_inv_give')
-        .setLabel('🎁 เสกไอเท็มให้ผู้เล่น')
+        .setLabel('🎁 เสกไอเท็ม')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
         .setCustomId('staff_inv_remove')
         .setLabel('✂️ ลบไอเท็มผู้เล่น')
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(!selectedItem),
+        .setDisabled(!selectedItem)
+    )
+  );
+
+  // 7. แถวดูบัญชีภาพรวมทั้งเซิร์ฟเวอร์
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId('staff_money_view_all')
         .setLabel('📜 ดูเงินทุกคน')
@@ -320,6 +330,64 @@ export async function handleStaffInteraction(interaction) {
         components: [container],
         flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
       });
+    }
+
+    // แก้ไขข้อมูลพื้นฐานโปรไฟล์ผู้เล่นทั้งหมด (ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
+    if (interaction.customId === 'staff_prof_info') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const targetChar = await getActiveCharacter(guildId, state.targetUserId);
+      if (!targetChar) {
+        return interaction.reply({ content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:prof_info:${targetChar._id}`)
+        .setTitle(`✏️ แก้ข้อมูลโปรไฟล์: ${targetChar.name}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_name')
+              .setLabel('ชื่อตัวละคร')
+              .setStyle(TextInputStyle.Short)
+              .setValue(targetChar.name)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_race')
+              .setLabel('เผ่าพันธุ์')
+              .setStyle(TextInputStyle.Short)
+              .setValue(targetChar.race || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_age')
+              .setLabel('อายุ')
+              .setStyle(TextInputStyle.Short)
+              .setValue(targetChar.age || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_job')
+              .setLabel('อาชีพ')
+              .setStyle(TextInputStyle.Short)
+              .setValue(targetChar.job || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_faction')
+              .setLabel('ฝ่าย / สังกัด')
+              .setStyle(TextInputStyle.Short)
+              .setValue(targetChar.faction || 'ไม่ระบุ')
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
     }
 
     // แก้ไขสเตตัส HP/MP ของผู้เล่น
@@ -705,7 +773,31 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 2. แก้สเตตัส HP/MP ผู้เล่น
+    // 2. แก้ข้อมูลพื้นฐานโปรไฟล์ผู้เล่นทั้งหมด (ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
+    if (category === 'prof_info') {
+      const charId = mode;
+      const name = interaction.fields.getTextInputValue('char_name').trim();
+      const race = interaction.fields.getTextInputValue('char_race').trim();
+      const age = interaction.fields.getTextInputValue('char_age').trim();
+      const job = interaction.fields.getTextInputValue('char_job').trim();
+      const faction = interaction.fields.getTextInputValue('char_faction').trim();
+
+      const char = await Character.findByIdAndUpdate(
+        charId,
+        { $set: { name, race, age, job, faction } },
+        { new: true }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตข้อมูลโปรไฟล์ของ **${char.name}** เรียบร้อยแล้ว!\n` +
+          `• **ชื่อ:** ${char.name} | **เผ่าพันธุ์:** ${char.race} | **อายุ:** ${char.age}\n` +
+          `• **อาชีพ:** ${char.job} | **ฝ่าย:** ${char.faction}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 3. แก้สเตตัส HP/MP ผู้เล่น
     if (category === 'prof_stat') {
       const charId = mode;
       const hp = parseInt(interaction.fields.getTextInputValue('hp_val'), 10);
@@ -721,7 +813,7 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 3. เพิ่ม/แก้หมายเหตุผู้เล่น
+    // 4. เพิ่ม/แก้หมายเหตุผู้เล่น
     if (category === 'prof_note') {
       const charId = mode;
       const note = interaction.fields.getTextInputValue('note_text').trim();
@@ -732,7 +824,7 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 4. ตั้งค่าเพิ่ม HP/MP ให้ไอเท็ม
+    // 5. ตั้งค่าเพิ่ม HP/MP ให้ไอเท็ม
     if (category === 'item_stat') {
       const itemId = mode;
       const hpBonus = parseInt(interaction.fields.getTextInputValue('hp_bonus'), 10) || 0;
@@ -749,7 +841,7 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 5. จัดการเงิน
+    // 6. จัดการเงิน
     if (category === 'money') {
       const targetUserId = param1;
       const amount = parseInt(interaction.fields.getTextInputValue('amount_input'), 10);
@@ -789,7 +881,7 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // 6. สร้าง / แก้ไข / เปิดวางขายไอเท็ม
+    // 7. สร้าง / แก้ไข / เปิดวางขายไอเท็ม
     if (category === 'item') {
       if (mode === 'open_shop') {
         const itemId = param1;
@@ -864,7 +956,7 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // 7. เสกหรือลบไอเท็มผู้เล่น
+    // 8. เสกหรือลบไอเท็มผู้เล่น
     if (category === 'inv') {
       const targetUserId = param1;
       const itemId = param2;

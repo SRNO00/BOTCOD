@@ -43,9 +43,10 @@ export async function buildCharPanel(interaction) {
     ? chars
         .map((c) => {
           let badge = '⚪';
-          if (c.status === 'pending') badge = '⏳ **[รอสตาฟอนุมัติ]**';
+          if (c.status === 'pending') badge = '⏳ **[รอสตาฟอนุมัติสร้างใหม่]**';
           else if (c.isActive) badge = '🟢 **[กำลังเล่น]**';
-          return `${badge} **${c.name}** (${c.race} | ${c.job} | ฝ่าย: ${c.faction})`;
+          const editNote = c.pendingUpdate?.name ? ' *(📝 รอสตาฟอนุมัติแก้ไขข้อมูล)*' : '';
+          return `${badge} **${c.name}** (${c.race} | ${c.job} | ฝ่าย: ${c.faction})${editNote}`;
         })
         .join('\n')
     : '*คุณยังไม่มีตัวละครที่ลงทะเบียนไว้ กดปุ่ม **➕ ลงทะเบียนตัวละครใหม่** ด้านล่างเพื่อส่งคำขอ*';
@@ -86,7 +87,7 @@ export async function buildCharPanel(interaction) {
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('char_btn_edit')
-        .setLabel('✏️ แก้ไขข้อมูลตัวละคร')
+        .setLabel('✏️ ขอแก้ไขข้อมูลตัวละคร')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!activeChar),
       new ButtonBuilder()
@@ -116,7 +117,7 @@ export async function handleCharInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // สตาฟกดอนุมัติตัวละคร
+    // 1. สตาฟกดอนุมัติตัวละครใหม่
     if (interaction.customId.startsWith('char_approve_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดอนุมัติได้', flags: [MessageFlags.Ephemeral] });
 
@@ -166,7 +167,7 @@ export async function handleCharInteraction(interaction) {
       return;
     }
 
-    // สตาฟกดปฏิเสธตัวละคร
+    // 2. สตาฟกดปฏิเสธตัวละครใหม่
     if (interaction.customId.startsWith('char_reject_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดปฏิเสธได้', flags: [MessageFlags.Ephemeral] });
 
@@ -194,7 +195,77 @@ export async function handleCharInteraction(interaction) {
       return;
     }
 
-    // ลงทะเบียนตัวละครใหม่ (5 ช่อง: ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
+    // 3. สตาฟกดอนุมัติคำขอแก้ไขข้อมูลตัวละคร
+    if (interaction.customId.startsWith('char_edit_approve_')) {
+      if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดอนุมัติได้', flags: [MessageFlags.Ephemeral] });
+
+      const charId = interaction.customId.replace('char_edit_approve_', '');
+      const char = await Character.findById(charId);
+      if (!char || !char.pendingUpdate?.name) {
+        return interaction.reply({ content: '⚠️ ไม่พบคำขอแก้ไขข้อมูลนี้ หรือดำเนินการไปแล้ว', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const oldName = char.name;
+      char.name = char.pendingUpdate.name;
+      char.race = char.pendingUpdate.race;
+      char.age = char.pendingUpdate.age;
+      char.job = char.pendingUpdate.job;
+      char.faction = char.pendingUpdate.faction;
+      char.pendingUpdate = undefined;
+      await char.save();
+
+      const approvedEditEmbed = new EmbedBuilder()
+        .setColor(0x10b981)
+        .setTitle('✅ อนุมัติการแก้ไขข้อมูลตัวละครแล้ว')
+        .addFields(
+          { name: 'ชื่อตัวละครใหม่', value: char.name, inline: true },
+          { name: 'ผู้เล่น', value: `<@${char.userId}>`, inline: true },
+          { name: 'ผู้อนุมัติ', value: `<@${userId}>`, inline: true },
+          { name: 'เผ่าพันธุ์', value: char.race, inline: true },
+          { name: 'อายุ', value: char.age, inline: true },
+          { name: 'อาชีพ', value: char.job, inline: true },
+          { name: 'ฝ่าย', value: char.faction, inline: true }
+        )
+        .setTimestamp();
+
+      await interaction.update({ embeds: [approvedEditEmbed], components: [] });
+      await interaction.followUp({
+        content: `✅ <@${char.userId}> คำขอแก้ไขข้อมูลตัวละคร **${oldName}** ➔ **${char.name}** ได้รับการอนุมัติแล้ว!`,
+      });
+      return;
+    }
+
+    // 4. สตาฟกดปฏิเสธคำขอแก้ไขข้อมูลตัวละคร
+    if (interaction.customId.startsWith('char_edit_reject_')) {
+      if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดปฏิเสธได้', flags: [MessageFlags.Ephemeral] });
+
+      const charId = interaction.customId.replace('char_edit_reject_', '');
+      const char = await Character.findById(charId);
+      if (!char || !char.pendingUpdate?.name) {
+        return interaction.reply({ content: '⚠️ ไม่พบคำขอแก้ไขข้อมูลนี้ หรือดำเนินการไปแล้ว', flags: [MessageFlags.Ephemeral] });
+      }
+
+      char.pendingUpdate = undefined;
+      await char.save();
+
+      const rejectedEditEmbed = new EmbedBuilder()
+        .setColor(0xef4444)
+        .setTitle('❌ ปฏิเสธการแก้ไขข้อมูลตัวละคร')
+        .addFields(
+          { name: 'ตัวละคร (คงข้อมูลเดิม)', value: char.name, inline: true },
+          { name: 'ผู้เล่น', value: `<@${char.userId}>`, inline: true },
+          { name: 'ผู้ดำเนินการ', value: `<@${userId}>`, inline: true }
+        )
+        .setTimestamp();
+
+      await interaction.update({ embeds: [rejectedEditEmbed], components: [] });
+      await interaction.followUp({
+        content: `⚠️ <@${char.userId}> คำขอแก้ไขข้อมูลตัวละคร **${char.name}** ไม่ผ่านการอนุมัติ (ระบบยังคงข้อมูลเดิมไว้)`,
+      });
+      return;
+    }
+
+    // ลงทะเบียนตัวละครใหม่ (5 ช่อง)
     if (interaction.customId === 'char_btn_create') {
       const modal = new ModalBuilder()
         .setCustomId('char_modal_create')
@@ -244,7 +315,7 @@ export async function handleCharInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // แก้ไขตัวละครปัจจุบัน
+    // ขอแก้ไขตัวละครปัจจุบัน (ต้องรอสตาฟอนุมัติ)
     if (interaction.customId === 'char_btn_edit') {
       const activeChar = await getActiveCharacter(guildId, userId);
       if (!activeChar) {
@@ -253,14 +324,14 @@ export async function handleCharInteraction(interaction) {
 
       const modal = new ModalBuilder()
         .setCustomId(`char_modal_edit_${activeChar._id}`)
-        .setTitle('✏️ แก้ไขข้อมูลตัวละคร')
+        .setTitle('✏️ ส่งคำขอแก้ไขข้อมูลตัวละคร')
         .addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('char_name')
               .setLabel('ชื่อตัวละคร')
               .setStyle(TextInputStyle.Short)
-              .setValue(activeChar.name)
+              .setValue(activeChar.pendingUpdate?.name || activeChar.name)
               .setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
@@ -268,7 +339,7 @@ export async function handleCharInteraction(interaction) {
               .setCustomId('char_race')
               .setLabel('เผ่าพันธุ์')
               .setStyle(TextInputStyle.Short)
-              .setValue(activeChar.race || 'ไม่ระบุ')
+              .setValue(activeChar.pendingUpdate?.race || activeChar.race || 'ไม่ระบุ')
               .setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
@@ -276,7 +347,7 @@ export async function handleCharInteraction(interaction) {
               .setCustomId('char_age')
               .setLabel('อายุ')
               .setStyle(TextInputStyle.Short)
-              .setValue(activeChar.age || 'ไม่ระบุ')
+              .setValue(activeChar.pendingUpdate?.age || activeChar.age || 'ไม่ระบุ')
               .setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
@@ -284,7 +355,7 @@ export async function handleCharInteraction(interaction) {
               .setCustomId('char_job')
               .setLabel('อาชีพ')
               .setStyle(TextInputStyle.Short)
-              .setValue(activeChar.job || 'ไม่ระบุ')
+              .setValue(activeChar.pendingUpdate?.job || activeChar.job || 'ไม่ระบุ')
               .setRequired(true)
           ),
           new ActionRowBuilder().addComponents(
@@ -292,7 +363,7 @@ export async function handleCharInteraction(interaction) {
               .setCustomId('char_faction')
               .setLabel('ฝ่าย / สังกัด')
               .setStyle(TextInputStyle.Short)
-              .setValue(activeChar.faction || 'ไม่ระบุ')
+              .setValue(activeChar.pendingUpdate?.faction || activeChar.faction || 'ไม่ระบุ')
               .setRequired(true)
           )
         );
@@ -317,6 +388,7 @@ export async function handleCharInteraction(interaction) {
   }
 
   if (interaction.isModalSubmit()) {
+    // ส่งคำขอสร้างตัวละครใหม่
     if (interaction.customId === 'char_modal_create') {
       const name = interaction.fields.getTextInputValue('char_name').trim();
       const race = interaction.fields.getTextInputValue('char_race').trim();
@@ -327,7 +399,7 @@ export async function handleCharInteraction(interaction) {
       const approvalChannel = interaction.guild.channels.cache.get(config?.approvalChannelId);
       if (!approvalChannel) {
         return interaction.reply({
-          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อนครับ',
+          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อน',
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -373,17 +445,18 @@ export async function handleCharInteraction(interaction) {
       );
 
       await approvalChannel.send({
-        content: `<@&${config.staffRoleId}> มีคำขอลงทะเบียนตัวละครใหม่เข้ามาครับ!`,
+        content: `<@&${config.staffRoleId}> มีคำขอลงทะเบียนตัวละครใหม่เข้ามา!`,
         embeds: [requestEmbed],
         components: [row],
       });
 
       return interaction.reply({
-        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** ไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว กรุณารอสตาฟกดอนุมัติก่อนเริ่มใช้งานครับ`,
+        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** ไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว กรุณารอสตาฟกดอนุมัติก่อนเริ่มใช้งาน`,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
+    // ส่งคำขอแก้ไขข้อมูลตัวละครไปยังห้องอนุมัติให้สตาฟยืนยัน
     if (interaction.customId.startsWith('char_modal_edit_')) {
       const charId = interaction.customId.replace('char_modal_edit_', '');
       const name = interaction.fields.getTextInputValue('char_name').trim();
@@ -392,10 +465,76 @@ export async function handleCharInteraction(interaction) {
       const job = interaction.fields.getTextInputValue('char_job').trim();
       const faction = interaction.fields.getTextInputValue('char_faction').trim();
 
-      await Character.findByIdAndUpdate(charId, { $set: { name, race, age, job, faction } });
+      const approvalChannel = interaction.guild.channels.cache.get(config?.approvalChannelId);
+      if (!approvalChannel) {
+        return interaction.reply({
+          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อน',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      const char = await Character.findByIdAndUpdate(
+        charId,
+        {
+          $set: {
+            pendingUpdate: { name, race, age, job, faction },
+          },
+        },
+        { new: true }
+      );
+
+      if (!char) {
+        return interaction.reply({ content: '❌ ไม่พบข้อมูลตัวละครนี้', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const editEmbed = new EmbedBuilder()
+        .setColor(0x3b82f6)
+        .setTitle('📝 คำขอแก้ไขข้อมูลตัวละคร')
+        .setDescription(`ผู้เล่น <@${userId}> ส่งคำขออัปเดตข้อมูลตัวละคร กรุณาตรวจสอบและกดยืนยัน`)
+        .addFields(
+          {
+            name: '📌 ข้อมูลเดิม',
+            value:
+              `**ชื่อ:** ${char.name}\n` +
+              `**เผ่าพันธุ์:** ${char.race}\n` +
+              `**อายุ:** ${char.age}\n` +
+              `**อาชีพ:** ${char.job}\n` +
+              `**ฝ่าย:** ${char.faction}`,
+            inline: true,
+          },
+          {
+            name: '🆕 ข้อมูลที่ขอแก้ไข',
+            value:
+              `**ชื่อ:** ${name}\n` +
+              `**เผ่าพันธุ์:** ${race}\n` +
+              `**อายุ:** ${age}\n` +
+              `**อาชีพ:** ${job}\n` +
+              `**ฝ่าย:** ${faction}`,
+            inline: true,
+          }
+        )
+        .setFooter({ text: `Character ID: ${char._id}` })
+        .setTimestamp();
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`char_edit_approve_${char._id}`)
+          .setLabel('✅ อนุมัติการแก้ไข')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`char_edit_reject_${char._id}`)
+          .setLabel('❌ ปฏิเสธการแก้ไข')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      await approvalChannel.send({
+        content: `<@&${config.staffRoleId}> มีคำขอแก้ไขข้อมูลตัวละครเข้ามา!`,
+        embeds: [editEmbed],
+        components: [row],
+      });
 
       return interaction.reply({
-        content: `✅ อัปเดตข้อมูลตัวละครเป็น **${name}** เรียบร้อยแล้ว`,
+        content: `⏳ ส่งคำขอแก้ไขข้อมูลตัวละครไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว ข้อมูลใหม่จะมีผลทันทีเมื่อสตาฟกดอนุมัติ`,
         flags: [MessageFlags.Ephemeral],
       });
     }

@@ -13,6 +13,14 @@ const characterSchema = new mongoose.Schema({
   note: { type: String, default: 'ไม่มีหมายเหตุ' },
   status: { type: String, enum: ['pending', 'approved'], default: 'pending' },
   isActive: { type: Boolean, default: false },
+  // เก็บข้อมูลคำขอแก้ไขตัวละครที่รอสตาฟอนุมัติ
+  pendingUpdate: {
+    name: String,
+    race: String,
+    age: String,
+    job: String,
+    faction: String,
+  },
 });
 
 export default mongoose.models.Character || mongoose.model('Character', characterSchema);
