@@ -1,21 +1,28 @@
-import { SlashCommandBuilder, PermissionFlagsBits, MessageFlags } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
 import GuildConfig from '../models/GuildConfig.js';
 
 export default {
   data: new SlashCommandBuilder()
     .setName('setup')
-    .setDescription('ตั้งค่าระบบการเงินประจำเซิร์ฟเวอร์ (เฉพาะแอดมิน)')
+    .setDescription('ตั้งค่าระบบการเงินและทะเบียนตัวละครประจำเซิร์ฟเวอร์ (เฉพาะแอดมิน)')
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addRoleOption((option) =>
       option
         .setName('staff_role')
-        .setDescription('เลือกยศสตาฟที่มีสิทธิ์เสก/ลบเงินและดูยอดทุกคน')
+        .setDescription('เลือกยศสตาฟที่มีสิทธิ์อนุมัติตัวละครและจัดการเงิน/ไอเท็ม')
         .setRequired(true)
     )
     .addRoleOption((option) =>
       option
         .setName('player_role')
-        .setDescription('เลือกยศผู้เล่นที่มีสิทธิ์ใช้งานกระเป๋าเงิน')
+        .setDescription('เลือกยศผู้เล่นที่มีสิทธิ์ใช้งานระบบโรลเพลย์')
+        .setRequired(true)
+    )
+    .addChannelOption((option) =>
+      option
+        .setName('approval_channel')
+        .setDescription('เลือกห้องแชทสำหรับส่งคำขออนุมัติตัวละครให้สตาฟกดยืนยัน')
+        .addChannelTypes(ChannelType.GuildText)
         .setRequired(true)
     )
     .addStringOption((option) =>
@@ -34,6 +41,7 @@ export default {
   async execute(interaction) {
     const staffRole = interaction.options.getRole('staff_role');
     const playerRole = interaction.options.getRole('player_role');
+    const approvalChannel = interaction.options.getChannel('approval_channel');
     const currencyName = interaction.options.getString('currency_name') || 'เหรียญทอง';
     const currencyIcon = interaction.options.getString('currency_icon') || '🪙';
 
@@ -42,6 +50,7 @@ export default {
       {
         staffRoleId: staffRole.id,
         playerRoleId: playerRole.id,
+        approvalChannelId: approvalChannel.id,
         currencyName,
         currencyIcon,
       },
@@ -50,9 +59,10 @@ export default {
 
     await interaction.reply({
       content:
-        `✅ **ตั้งค่าระบบการเงินเรียบร้อย!**\n` +
+        `✅ **ตั้งค่าระบบเรียบร้อย!**\n` +
         `🛡️ **ยศสตาฟ:** <@&${staffRole.id}>\n` +
         `🎭 **ยศผู้เล่น:** <@&${playerRole.id}>\n` +
+        `📋 **ห้องอนุมัติตัวละคร:** <#${approvalChannel.id}>\n` +
         `💰 **สกุลเงิน:** ${currencyIcon} ${currencyName}`,
       flags: [MessageFlags.Ephemeral],
     });
