@@ -7,8 +7,10 @@ const shopItemSchema = new mongoose.Schema({
   description: { type: String, default: '' },
   buyPrice: { type: Number, default: 0 },
   sellPrice: { type: Number, default: 0 },
-  stock: { type: Number, default: -1 }, // -1 = ไม่จำกัดจำนวน
+  stock: { type: Number, default: -1 },
   inShop: { type: Boolean, default: true },
+  hpBonus: { type: Number, default: 0 }, // ค่า HP ที่เพิ่มเมื่อกดใช้
+  mpBonus: { type: Number, default: 0 }, // ค่า MP ที่เพิ่มเมื่อกดใช้
 });
 
 export default mongoose.models.ShopItem || mongoose.model('ShopItem', shopItemSchema);

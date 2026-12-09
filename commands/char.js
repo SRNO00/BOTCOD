@@ -45,9 +45,9 @@ export async function buildCharPanel(interaction) {
           let badge = '⚪';
           if (c.status === 'pending') badge = '⏳ **[รอสตาฟอนุมัติ]**';
           else if (c.isActive) badge = '🟢 **[กำลังเล่น]**';
-          return `${badge} **${c.name}**\n> *${c.bio}*`;
+          return `${badge} **${c.name}** (${c.race} | ${c.job} | ฝ่าย: ${c.faction})`;
         })
-        .join('\n\n')
+        .join('\n')
     : '*คุณยังไม่มีตัวละครที่ลงทะเบียนไว้ กดปุ่ม **➕ ลงทะเบียนตัวละครใหม่** ด้านล่างเพื่อส่งคำขอ*';
 
   const container = new ContainerBuilder()
@@ -70,7 +70,7 @@ export async function buildCharPanel(interaction) {
       .addOptions(
         approvedChars.slice(0, 25).map((c) => ({
           label: `${c.isActive ? '🟢' : '👤'} ${c.name}${c.isActive ? ' (กำลังเล่นอยู่)' : ''}`.slice(0, 100),
-          description: (c.bio || 'ไม่มีข้อมูล').slice(0, 100),
+          description: `เผ่า: ${c.race} | อาชีพ: ${c.job} | ฝ่าย: ${c.faction}`.slice(0, 100),
           value: c._id.toString(),
           default: c.isActive,
         }))
@@ -86,7 +86,7 @@ export async function buildCharPanel(interaction) {
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('char_btn_edit')
-        .setLabel('✏️ แก้ไขตัวละครปัจจุบัน')
+        .setLabel('✏️ แก้ไขข้อมูลตัวละคร')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!activeChar),
       new ButtonBuilder()
@@ -116,7 +116,7 @@ export async function handleCharInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // สตาฟกดอนุมัติตัวละครจากห้องอนุมัติ
+    // สตาฟกดอนุมัติตัวละคร
     if (interaction.customId.startsWith('char_approve_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดอนุมัติได้', flags: [MessageFlags.Ephemeral] });
 
@@ -152,18 +152,21 @@ export async function handleCharInteraction(interaction) {
           { name: 'ชื่อตัวละคร', value: char.name, inline: true },
           { name: 'ผู้เล่น', value: `<@${char.userId}>`, inline: true },
           { name: 'ผู้อนุมัติ', value: `<@${userId}>`, inline: true },
-          { name: 'ประวัติ / ข้อมูลตัวละคร', value: char.bio }
+          { name: 'เผ่าพันธุ์', value: char.race, inline: true },
+          { name: 'อายุ', value: char.age, inline: true },
+          { name: 'อาชีพ', value: char.job, inline: true },
+          { name: 'ฝ่าย', value: char.faction, inline: true }
         )
         .setTimestamp();
 
       await interaction.update({ embeds: [approvedEmbed], components: [] });
       await interaction.followUp({
-        content: `🎉 <@${char.userId}> ตัวละคร **${char.name}** ของคุณได้รับการอนุมัติจากสตาฟแล้ว! สามารถใช้คำสั่ง \`/กระเป๋าเงิน\`, \`/กระเป๋า\` และ \`/ร้านค้า\` ได้ทันที`,
+        content: `🎉 <@${char.userId}> ตัวละคร **${char.name}** ของคุณได้รับการอนุมัติแล้ว! เช็กโปรไฟล์ได้ที่ \`/โปรไฟล์\``,
       });
       return;
     }
 
-    // สตาฟกดปฏิเสธตัวละครจากห้องอนุมัติ
+    // สตาฟกดปฏิเสธตัวละคร
     if (interaction.customId.startsWith('char_reject_')) {
       if (!isStaff) return interaction.reply({ content: '🚫 เฉพาะสตาฟเท่านั้นที่กดปฏิเสธได้', flags: [MessageFlags.Ephemeral] });
 
@@ -180,7 +183,7 @@ export async function handleCharInteraction(interaction) {
           { name: 'ชื่อตัวละคร', value: char.name, inline: true },
           { name: 'ผู้เล่น', value: `<@${char.userId}>`, inline: true },
           { name: 'ผู้ดำเนินการ', value: `<@${userId}>`, inline: true },
-          { name: 'ประวัติ / ข้อมูลตัวละคร', value: char.bio }
+          { name: 'เผ่าพันธุ์ / อาชีพ / ฝ่าย', value: `${char.race} | ${char.job} | ${char.faction}` }
         )
         .setTimestamp();
 
@@ -191,6 +194,7 @@ export async function handleCharInteraction(interaction) {
       return;
     }
 
+    // ลงทะเบียนตัวละครใหม่ (5 ช่อง: ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
     if (interaction.customId === 'char_btn_create') {
       const modal = new ModalBuilder()
         .setCustomId('char_modal_create')
@@ -206,16 +210,41 @@ export async function handleCharInteraction(interaction) {
           ),
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
-              .setCustomId('char_bio')
-              .setLabel('สังกัด / เผ่าพันธุ์ / ประวัติย่อ')
-              .setStyle(TextInputStyle.Paragraph)
-              .setPlaceholder('เช่น อัศวินฝึกหัดแห่งอาณาจักรเหนือ')
+              .setCustomId('char_race')
+              .setLabel('เผ่าพันธุ์')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น มนุษย์, เอลฟ์, ปีศาจ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_age')
+              .setLabel('อายุ')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น 21 ปี')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_job')
+              .setLabel('อาชีพ')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น อัศวิน, จอมเวท, พ่อค้า')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_faction')
+              .setLabel('ฝ่าย / สังกัด')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น อาณาจักรเหนือ, อิสระ')
               .setRequired(true)
           )
         );
       return interaction.showModal(modal);
     }
 
+    // แก้ไขตัวละครปัจจุบัน
     if (interaction.customId === 'char_btn_edit') {
       const activeChar = await getActiveCharacter(guildId, userId);
       if (!activeChar) {
@@ -236,10 +265,34 @@ export async function handleCharInteraction(interaction) {
           ),
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
-              .setCustomId('char_bio')
-              .setLabel('สังกัด / เผ่าพันธุ์ / ประวัติย่อ')
-              .setStyle(TextInputStyle.Paragraph)
-              .setValue(activeChar.bio)
+              .setCustomId('char_race')
+              .setLabel('เผ่าพันธุ์')
+              .setStyle(TextInputStyle.Short)
+              .setValue(activeChar.race || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_age')
+              .setLabel('อายุ')
+              .setStyle(TextInputStyle.Short)
+              .setValue(activeChar.age || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_job')
+              .setLabel('อาชีพ')
+              .setStyle(TextInputStyle.Short)
+              .setValue(activeChar.job || 'ไม่ระบุ')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('char_faction')
+              .setLabel('ฝ่าย / สังกัด')
+              .setStyle(TextInputStyle.Short)
+              .setValue(activeChar.faction || 'ไม่ระบุ')
               .setRequired(true)
           )
         );
@@ -266,12 +319,15 @@ export async function handleCharInteraction(interaction) {
   if (interaction.isModalSubmit()) {
     if (interaction.customId === 'char_modal_create') {
       const name = interaction.fields.getTextInputValue('char_name').trim();
-      const bio = interaction.fields.getTextInputValue('char_bio').trim();
+      const race = interaction.fields.getTextInputValue('char_race').trim();
+      const age = interaction.fields.getTextInputValue('char_age').trim();
+      const job = interaction.fields.getTextInputValue('char_job').trim();
+      const faction = interaction.fields.getTextInputValue('char_faction').trim();
 
       const approvalChannel = interaction.guild.channels.cache.get(config?.approvalChannelId);
       if (!approvalChannel) {
         return interaction.reply({
-          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อน',
+          content: '⚠️ ไม่พบห้องอนุมัติตัวละคร กรุณาให้แอดมินตั้งค่า `/ตั้งค่า` ใหม่ก่อนครับ',
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -280,7 +336,13 @@ export async function handleCharInteraction(interaction) {
         guildId,
         userId,
         name,
-        bio,
+        race,
+        age,
+        job,
+        faction,
+        hp: 100,
+        mp: 50,
+        note: 'ไม่มีหมายเหตุ',
         status: 'pending',
         isActive: false,
       });
@@ -291,7 +353,10 @@ export async function handleCharInteraction(interaction) {
         .addFields(
           { name: 'ชื่อตัวละคร', value: newChar.name, inline: true },
           { name: 'ผู้เล่น', value: `<@${userId}>`, inline: true },
-          { name: 'ประวัติ / ข้อมูลตัวละคร', value: newChar.bio }
+          { name: 'เผ่าพันธุ์', value: newChar.race, inline: true },
+          { name: 'อายุ', value: newChar.age, inline: true },
+          { name: 'อาชีพ', value: newChar.job, inline: true },
+          { name: 'ฝ่าย', value: newChar.faction, inline: true }
         )
         .setFooter({ text: `Character ID: ${newChar._id}` })
         .setTimestamp();
@@ -308,13 +373,13 @@ export async function handleCharInteraction(interaction) {
       );
 
       await approvalChannel.send({
-        content: `<@&${config.staffRoleId}> มีคำขอลงทะเบียนตัวละครใหม่เข้ามา!`,
+        content: `<@&${config.staffRoleId}> มีคำขอลงทะเบียนตัวละครใหม่เข้ามาครับ!`,
         embeds: [requestEmbed],
         components: [row],
       });
 
       return interaction.reply({
-        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** ไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว กรุณารอสตาฟกดอนุมัติก่อนเริ่มใช้งาน`,
+        content: `⏳ ส่งคำขอลงทะเบียนตัวละคร **${newChar.name}** ไปยังห้อง <#${approvalChannel.id}> เรียบร้อยแล้ว กรุณารอสตาฟกดอนุมัติก่อนเริ่มใช้งานครับ`,
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -322,9 +387,12 @@ export async function handleCharInteraction(interaction) {
     if (interaction.customId.startsWith('char_modal_edit_')) {
       const charId = interaction.customId.replace('char_modal_edit_', '');
       const name = interaction.fields.getTextInputValue('char_name').trim();
-      const bio = interaction.fields.getTextInputValue('char_bio').trim();
+      const race = interaction.fields.getTextInputValue('char_race').trim();
+      const age = interaction.fields.getTextInputValue('char_age').trim();
+      const job = interaction.fields.getTextInputValue('char_job').trim();
+      const faction = interaction.fields.getTextInputValue('char_faction').trim();
 
-      await Character.findByIdAndUpdate(charId, { $set: { name, bio } });
+      await Character.findByIdAndUpdate(charId, { $set: { name, race, age, job, faction } });
 
       return interaction.reply({
         content: `✅ อัปเดตข้อมูลตัวละครเป็น **${name}** เรียบร้อยแล้ว`,

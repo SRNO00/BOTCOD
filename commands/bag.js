@@ -54,7 +54,6 @@ export async function buildBagPanel(interaction) {
     await inv.save();
   }
 
-  // คำนวณหน้า (หน้าละ 10 ชิ้น)
   const totalPages = Math.max(1, Math.ceil(validItems.length / ITEMS_PER_PAGE));
   if (state.page >= totalPages) state.page = totalPages - 1;
   if (state.page < 0) state.page = 0;
@@ -72,9 +71,14 @@ export async function buildBagPanel(interaction) {
   const selectedEntry = validItems.find((e) => e.itemId._id.toString() === state.selectedItemId);
   if (selectedEntry) {
     const item = selectedEntry.itemId;
+    const bonusList = [];
+    if (item.hpBonus) bonusList.push(`HP ${item.hpBonus > 0 ? `+${item.hpBonus}` : item.hpBonus}`);
+    if (item.mpBonus) bonusList.push(`MP ${item.mpBonus > 0 ? `+${item.mpBonus}` : item.mpBonus}`);
+    const bonusLine = bonusList.length ? `\n> ผลเมื่อใช้งาน: **${bonusList.join(' / ')}**` : '';
+
     selectedDetailText =
       `\n\n📌 **กำลังเลือก:** ${item.icon} **${item.name}** (มี \`${selectedEntry.quantity}\` ชิ้น)\n` +
-      `> ${item.description}\n` +
+      `> ${item.description}${bonusLine}\n` +
       `> ราคาขายคืน: ${item.sellPrice > 0 ? `${currencyIcon} \`${item.sellPrice.toLocaleString()}\` ${currencyName}/ชิ้น` : 'ไม่สามารถขายได้'}`;
   } else {
     state.selectedItemId = null;
@@ -93,7 +97,6 @@ export async function buildBagPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // Dropdown เลือกไอเท็มเฉพาะ 10 ชิ้นในหน้านี้
   if (pageItems.length > 0) {
     const selectMenu = new StringSelectMenuBuilder()
       .setCustomId('bag_select_item')
@@ -120,7 +123,6 @@ export async function buildBagPanel(interaction) {
     )
   );
 
-  // แถวปุ่มเปลี่ยนหน้า + รีเฟรช
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -140,7 +142,6 @@ export async function buildBagPanel(interaction) {
     )
   );
 
-  // แถวปุ่มจัดการไอเท็มของลูกโรล
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -269,8 +270,23 @@ export async function handleBagInteraction(interaction) {
       if (inv.items[entryIdx].quantity <= 0) inv.items.splice(entryIdx, 1);
       await inv.save();
 
+      const hpGain = (item.hpBonus || 0) * qty;
+      const mpGain = (item.mpBonus || 0) * qty;
+      let statNote = '';
+
+      if (hpGain !== 0 || mpGain !== 0) {
+        activeChar.hp = (activeChar.hp ?? 100) + hpGain;
+        activeChar.mp = (activeChar.mp ?? 50) + mpGain;
+        await activeChar.save();
+
+        const parts = [];
+        if (hpGain !== 0) parts.push(`❤️ HP ${hpGain > 0 ? `+${hpGain}` : hpGain} (รวม \`${activeChar.hp}\`)`);
+        if (mpGain !== 0) parts.push(`💧 MP ${mpGain > 0 ? `+${mpGain}` : mpGain} (รวม \`${activeChar.mp}\`)`);
+        statNote = `\n📈 **สเตตัสเปลี่ยนแปลง:** ${parts.join(' | ')}`;
+      }
+
       return interaction.reply({
-        content: `✨ **${activeChar.name}** (<@${userId}>) ได้ใช้ไอเท็ม ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น!\n> *${item.description}*`,
+        content: `✨ **${activeChar.name}** (<@${userId}>) ได้ใช้ไอเท็ม ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น!\n> *${item.description}*${statNote}`,
       });
     }
 

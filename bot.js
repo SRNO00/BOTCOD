@@ -15,6 +15,7 @@ import mongoose from 'mongoose';
 
 import setupCommand from './commands/setup.js';
 import charCommand, { handleCharInteraction, getActiveCharacter } from './commands/char.js';
+import profileCommand, { handleProfileInteraction } from './commands/profile.js';
 import walletCommand, { buildMoneyPanel } from './commands/wallet.js';
 import bagCommand, { handleBagInteraction } from './commands/bag.js';
 import shopCommand, { handleShopInteraction } from './commands/shop.js';
@@ -38,6 +39,7 @@ const commands = new Map();
 commands.set(pingCommand.data.name, pingCommand);
 commands.set(setupCommand.data.name, setupCommand);
 commands.set(charCommand.data.name, charCommand);
+commands.set(profileCommand.data.name, profileCommand);
 commands.set(walletCommand.data.name, walletCommand);
 commands.set(bagCommand.data.name, bagCommand);
 commands.set(shopCommand.data.name, shopCommand);
@@ -59,7 +61,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     await rest.put(Routes.applicationCommands(readyClient.user.id), {
       body: commandData,
     });
-    console.log('✅ ลงทะเบียนคำสั่งภาษาไทยครบทุกคำสั่งเรียบร้อย!');
+    console.log('✅ ลงทะเบียนคำสั่งครบทุกคำสั่ง (รวม /โปรไฟล์) เรียบร้อย!');
   } catch (error) {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
@@ -67,16 +69,19 @@ client.once(Events.ClientReady, async (readyClient) => {
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
-    // 1. Slash Commands
     if (interaction.isChatInputCommand()) {
       const command = commands.get(interaction.commandName);
       if (command) await command.execute(interaction);
       return;
     }
 
-    // 2. ส่งต่อ Interaction ของแต่ละระบบ
     if (interaction.customId?.startsWith('char_')) {
       await handleCharInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('profile_')) {
+      await handleProfileInteraction(interaction);
       return;
     }
 
@@ -95,7 +100,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 3. ระบบโอนเงินของ /กระเป๋าเงิน
     if (interaction.isUserSelectMenu() && interaction.customId === 'eco_select_target') {
       selectedTargets.set(interaction.user.id, interaction.values[0]);
       await interaction.deferUpdate();

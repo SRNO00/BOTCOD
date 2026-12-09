@@ -20,6 +20,7 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 import { getActiveCharacter } from './char.js';
+import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 
 const ITEMS_PER_PAGE = 10;
 const staffState = new Map();
@@ -37,6 +38,7 @@ export async function buildStaffPanel(interaction) {
   const config = await GuildConfig.findOne({ guildId });
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
+  const clockText = formatRoleplayClock(config);
 
   const items = await ShopItem.find({ guildId });
   const totalPages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
@@ -50,8 +52,9 @@ export async function buildStaffPanel(interaction) {
     ? pageItems
         .map((it, i) => {
           const stockLabel = it.stock === -1 ? 'ไม่จำกัด' : `${it.stock} ชิ้น`;
-          const status = it.inShop ? `🟢 วางขาย (${stockLabel})` : '🔴 ปิดขาย/หมด';
-          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\``;
+          const status = it.inShop ? `🟢 ขาย (${stockLabel})` : '🔴 ปิด/หมด';
+          const statTag = (it.hpBonus || it.mpBonus) ? ` [HP:${it.hpBonus || 0} MP:${it.mpBonus || 0}]` : '';
+          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\`${statTag}`;
         })
         .join('\n')
     : '*ยังไม่มีไอเท็มในระบบ กดปุ่ม **🆕 สร้างไอเท็มใหม่** เพื่อเริ่มต้น*';
@@ -63,7 +66,7 @@ export async function buildStaffPanel(interaction) {
     detailText =
       `\n\n📌 **ไอเท็มที่เลือก:** ${selectedItem.icon} **${selectedItem.name}** (${selectedItem.inShop ? `🟢 วางขายหน้าร้าน: ${stockDetail}` : '🔴 ซ่อนจากหน้าร้าน'})\n` +
       `> ${selectedItem.description}\n` +
-      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName}`;
+      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName} | โบนัสใช้แล้ว: HP \`${selectedItem.hpBonus || 0}\`, MP \`${selectedItem.mpBonus || 0}\``;
   } else {
     state.selectedItemId = null;
   }
@@ -73,7 +76,8 @@ export async function buildStaffPanel(interaction) {
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `### 🛠️ แผงควบคุมสตาฟ (รวมทุกคำสั่ง)\n` +
-          `📦 รายการไอเท็มทั้งหมดในระบบ (หน้า ${state.page + 1}/${totalPages} | ทั้งหมด ${items.length} ชิ้น)\n\n` +
+          `${clockText}\n\n` +
+          `📦 รายการไอเท็มทั้งหมด (หน้า ${state.page + 1}/${totalPages} | ทั้งหมด ${items.length} ชิ้น)\n` +
           `${itemListText}${detailText}`
       )
     )
@@ -81,24 +85,24 @@ export async function buildStaffPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // 1. Dropdown เลือกผู้เล่นเป้าหมาย
+  // 1. เลือกผู้เล่นเป้าหมาย
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (สำหรับเพิ่ม/ลบเงิน หรือเสก/ลบไอเท็ม)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดูโปรไฟล์ / แก้สเตตัส / หมายเหตุ / เงิน / เสกของ)')
         .setMinValues(1)
         .setMaxValues(1)
     )
   );
 
-  // 2. Dropdown เลือกไอเท็มในหน้านี้
+  // 2. เลือกไอเท็มในหน้านี้
   if (pageItems.length > 0) {
     container.addActionRowComponents(
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId('staff_select_item')
-          .setPlaceholder('2️⃣ เลือกไอเท็มในหน้านี้ (สำหรับแก้ราคา / เปิดขายกำหนดจำนวน / เสกของ)')
+          .setPlaceholder('2️⃣ เลือกไอเท็มในหน้านี้ (แก้ราคา / ตั้งเพิ่ม HP-MP / เปิดขาย / เสกของ)')
           .addOptions(
             pageItems.map((it) => ({
               label: `${it.icon || '📦'} ${it.name} (ซื้อ: ${it.buyPrice} | ขาย: ${it.sellPrice})`.slice(0, 100),
@@ -111,12 +115,12 @@ export async function buildStaffPanel(interaction) {
     );
   }
 
-  // 3. แถวเปลี่ยนหน้ารายการไอเท็ม + รีเฟรช
+  // 3. แถวเปลี่ยนหน้า + รีเฟรช + ตั้งนาฬิกาโรล
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId('staff_page_prev')
-        .setLabel('◀️ ไอเท็มก่อนหน้า')
+        .setLabel('◀️ ก่อนหน้า')
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(state.page <= 0),
       new ButtonBuilder()
@@ -127,17 +131,29 @@ export async function buildStaffPanel(interaction) {
       new ButtonBuilder()
         .setCustomId('staff_btn_refresh')
         .setLabel('🔄 รีเฟรช')
-        .setStyle(ButtonStyle.Secondary)
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('staff_clock_set')
+        .setLabel('⏰ ตั้งนาฬิกาโรล')
+        .setStyle(ButtonStyle.Primary)
     )
   );
 
-  // 4. แถวจัดการการเงิน
+  // 4. แถวจัดการโปรไฟล์ สเตตัส หมายเหตุ และการเงินผู้เล่น
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId('staff_money_view_all')
-        .setLabel('📜 ดูเงินทุกตัวละคร')
+        .setCustomId('staff_prof_view')
+        .setLabel('🪪 ดูโปรไฟล์ผู้เล่น')
         .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('staff_prof_stat')
+        .setLabel('📊 แก้สเตตัส HP/MP')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('staff_prof_note')
+        .setLabel('📝 เพิ่ม/แก้หมายเหตุ')
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('staff_money_add')
         .setLabel('➕ เพิ่มเงิน')
@@ -158,23 +174,28 @@ export async function buildStaffPanel(interaction) {
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('staff_item_edit')
-        .setLabel('✏️ แก้ราคา/ข้อมูลไอเท็ม')
+        .setLabel('✏️ แก้ข้อมูล/ราคา')
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(!selectedItem),
+      new ButtonBuilder()
+        .setCustomId('staff_item_stat')
+        .setLabel('🧪 ตั้งเพิ่ม HP/MP')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
         .setCustomId('staff_item_toggle')
-        .setLabel(selectedItem?.inShop ? '🔴 ปิดวางขาย' : '🟢 เปิดวางขาย/เติมสต็อก')
+        .setLabel(selectedItem?.inShop ? '🔴 ปิดวางขาย' : '🟢 เปิดขาย/สต็อก')
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
         .setCustomId('staff_item_delete')
-        .setLabel('🗑️ ลบไอเท็มถาวร')
+        .setLabel('🗑️ ลบถาวร')
         .setStyle(ButtonStyle.Danger)
         .setDisabled(!selectedItem)
     )
   );
 
-  // 6. แถวจัดการกระเป๋าผู้เล่นและทะเบียนตัวละคร
+  // 6. แถวเสก/ลบไอเท็ม และดูภาพรวมทั้งเซิร์ฟเวอร์
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -187,6 +208,10 @@ export async function buildStaffPanel(interaction) {
         .setLabel('✂️ ลบไอเท็มผู้เล่น')
         .setStyle(ButtonStyle.Danger)
         .setDisabled(!selectedItem),
+      new ButtonBuilder()
+        .setCustomId('staff_money_view_all')
+        .setLabel('📜 ดูเงินทุกคน')
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('staff_inv_view_all')
         .setLabel('🎒 ดูกระเป๋าทุกคน')
@@ -244,6 +269,151 @@ export async function handleStaffInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
+    // ตั้งนาฬิกาเฉพาะของโรล
+    if (interaction.customId === 'staff_clock_set') {
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:clock:set')
+        .setTitle('⏰ ตั้งนาฬิกาเฉพาะของโรล')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('era_label')
+              .setLabel('วัน / เดือน / ปี / ยุคสมัยของโรล')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น วันที่ 15 เดือนแห่งไฟ ปีศักราชที่ 302')
+              .setValue(config?.rpEraLabel || 'วันที่ 1 เดือน 1 ปีที่ 1')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('time_str')
+              .setLabel('เวลาเริ่มต้น (รูปแบบ HH:MM เช่น 08:30)')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('08:30')
+              .setValue('08:00')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('time_speed')
+              .setLabel('ความเร็วเวลา (1=ปกติ, 2=เร็ว2เท่า, 0=หยุด)')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('1')
+              .setValue(String(config?.rpTimeSpeed ?? 1))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    // ดูโปรไฟล์ผู้เล่นที่เลือก
+    if (interaction.customId === 'staff_prof_view') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const targetChar = await getActiveCharacter(guildId, state.targetUserId);
+      if (!targetChar) {
+        return interaction.reply({ content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
+      }
+      const container = await buildProfilePanel(interaction, targetChar, true);
+      return interaction.reply({
+        components: [container],
+        flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+      });
+    }
+
+    // แก้ไขสเตตัส HP/MP ของผู้เล่น
+    if (interaction.customId === 'staff_prof_stat') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const targetChar = await getActiveCharacter(guildId, state.targetUserId);
+      if (!targetChar) {
+        return interaction.reply({ content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:prof_stat:${targetChar._id}`)
+        .setTitle(`📊 แก้สเตตัส: ${targetChar.name}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('hp_val')
+              .setLabel('ค่า HP ปัจจุบัน (ตัวเลข)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(targetChar.hp ?? 100))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('mp_val')
+              .setLabel('ค่า MP ปัจจุบัน (ตัวเลข)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(targetChar.mp ?? 50))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    // เพิ่ม/แก้ไขหมายเหตุให้ผู้เล่น
+    if (interaction.customId === 'staff_prof_note') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const targetChar = await getActiveCharacter(guildId, state.targetUserId);
+      if (!targetChar) {
+        return interaction.reply({ content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:prof_note:${targetChar._id}`)
+        .setTitle(`📝 หมายเหตุของ: ${targetChar.name}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('note_text')
+              .setLabel('ข้อความหมายเหตุ (สถานะบาดเจ็บ, ฉายา, บัฟ ฯลฯ)')
+              .setStyle(TextInputStyle.Paragraph)
+              .setValue(targetChar.note || 'ไม่มีหมายเหตุ')
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    // ตั้งค่าเพิ่ม HP/MP ให้ไอเท็มที่เลือก
+    if (interaction.customId === 'staff_item_stat') {
+      if (!state.selectedItemId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const item = await ShopItem.findById(state.selectedItemId);
+      if (!item) return interaction.reply({ content: '❌ ไม่พบไอเท็มนี้', flags: [MessageFlags.Ephemeral] });
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:item_stat:${item._id}`)
+        .setTitle(`🧪 โบนัสสเตตัส: ${item.name}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('hp_bonus')
+              .setLabel('เพิ่มค่า HP เมื่อกดใช้ (ใส่ 0 ถ้าไม่เพิ่ม)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(item.hpBonus || 0))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('mp_bonus')
+              .setLabel('เพิ่มค่า MP เมื่อกดใช้ (ใส่ 0 ถ้าไม่เพิ่ม)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(item.mpBonus || 0))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
     if (interaction.customId === 'staff_money_view_all') {
       const allWallets = await CharacterWallet.find({ guildId })
         .populate('characterId')
@@ -285,8 +455,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // สร้างไอเท็มใหม่ (พร้อมช่องกรอกจำนวนที่จะวางขายในร้าน)
-  // สร้างไอเท็มใหม่ (พร้อมช่องกรอกจำนวนที่จะวางขายในร้าน)
     if (interaction.customId === 'staff_item_create') {
       const modal = new ModalBuilder()
         .setCustomId('staff_modal:item:create')
@@ -336,7 +504,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // แก้ไขราคา / ข้อมูล / สต็อกไอเท็ม
     if (interaction.customId === 'staff_item_edit') {
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ก่อน', flags: [MessageFlags.Ephemeral] });
@@ -383,7 +550,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_stock')
-              .setLabel('จำนวนที่จะวางขายในร้าน (ใส่ -1 = ไม่จำกัด)')
+              .setLabel('จำนวนที่วางขาย (-1 = ไม่จำกัด)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(item.stock ?? -1))
               .setRequired(true)
@@ -392,7 +559,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // เปิด/ปิดวางขายหน้าร้าน (ถ้ากดเปิดขาย จะเด้งถามจำนวนที่จะวางขายทันที)
     if (interaction.customId === 'staff_item_toggle') {
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มก่อน', flags: [MessageFlags.Ephemeral] });
@@ -400,7 +566,6 @@ export async function handleStaffInteraction(interaction) {
       const item = await ShopItem.findById(state.selectedItemId);
       if (!item) return interaction.reply({ content: '❌ ไม่พบไอเท็มนี้', flags: [MessageFlags.Ephemeral] });
 
-      // ถ้ากำลังวางขายอยู่ -> กดเพื่อปิดการวางขายทันที
       if (item.inShop) {
         item.inShop = false;
         await item.save();
@@ -408,7 +573,6 @@ export async function handleStaffInteraction(interaction) {
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // ถ้าปิดขายอยู่ -> เปิด Modal ให้สตาฟใส่จำนวนที่จะวางขาย
       const modal = new ModalBuilder()
         .setCustomId(`staff_modal:item:open_shop:${item._id}`)
         .setTitle(`🟢 เปิดวางขาย: ${item.name}`.slice(0, 45))
@@ -416,7 +580,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('item_stock')
-              .setLabel('ระบุจำนวนชิ้นที่จะวางขาย (ใส่ -1 = ไม่จำกัด)')
+              .setLabel('จำนวนชิ้นที่จะวางขาย (-1 = ไม่จำกัด)')
               .setStyle(TextInputStyle.Short)
               .setPlaceholder('เช่น 5 หรือ -1')
               .setValue(item.stock > 0 ? String(item.stock) : '-1')
@@ -426,7 +590,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ลบไอเท็มถาวร
     if (interaction.customId === 'staff_item_delete') {
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มก่อน', flags: [MessageFlags.Ephemeral] });
@@ -437,7 +600,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // เสกไอเท็มให้ผู้เล่น / ลบไอเท็มผู้เล่น
     if (['staff_inv_give', 'staff_inv_remove'].includes(interaction.customId)) {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ก่อน', flags: [MessageFlags.Ephemeral] });
@@ -463,7 +625,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ดูกระเป๋าทุกคน
     if (interaction.customId === 'staff_inv_view_all') {
       const allInvs = await PlayerInventory.find({ guildId })
         .populate('items.itemId')
@@ -487,12 +648,11 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // ดูตัวละครทุกคน
     if (interaction.customId === 'staff_char_view_all') {
       const allChars = await Character.find({ guildId, status: 'approved' });
       const lines = allChars.map(
         (c, idx) =>
-          `**${idx + 1}.** ${c.isActive ? '🟢' : '⚪'} **${c.name}** — ผู้เล่น: <@${c.userId}>`
+          `**${idx + 1}.** ${c.isActive ? '🟢' : '⚪'} **${c.name}** (${c.race} | ${c.job}) — <@${c.userId}>`
       );
 
       return interaction.reply({
@@ -508,7 +668,88 @@ export async function handleStaffInteraction(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
 
-    // จัดการเงิน
+    // 1. ตั้งนาฬิกาโรล
+    if (category === 'clock') {
+      const eraLabel = interaction.fields.getTextInputValue('era_label').trim();
+      const timeStr = interaction.fields.getTextInputValue('time_str').trim();
+      const speed = parseFloat(interaction.fields.getTextInputValue('time_speed'));
+
+      const match = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+      if (!match) {
+        return interaction.reply({
+          content: '❌ รูปแบบเวลาไม่ถูกต้อง กรุณากรอกเป็น `ชั่วโมง:นาที` เช่น `08:30` หรือ `21:00`',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      const hours = Math.min(23, Math.max(0, parseInt(match[1], 10)));
+      const minutes = Math.min(59, Math.max(0, parseInt(match[2], 10)));
+      const validSpeed = isNaN(speed) || speed < 0 ? 1 : speed;
+
+      const baseDate = new Date(Date.UTC(2026, 0, 1, hours, minutes, 0));
+      const updatedCfg = await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            rpEraLabel: eraLabel,
+            rpBaseTimestamp: baseDate.getTime(),
+            rpRealUpdatedAt: Date.now(),
+            rpTimeSpeed: validSpeed,
+          },
+        },
+        { new: true }
+      );
+
+      return interaction.reply({
+        content: `✅ ตั้งนาฬิกาเฉพาะของโรลเรียบร้อยแล้ว!\n${formatRoleplayClock(updatedCfg)}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 2. แก้สเตตัส HP/MP ผู้เล่น
+    if (category === 'prof_stat') {
+      const charId = mode;
+      const hp = parseInt(interaction.fields.getTextInputValue('hp_val'), 10);
+      const mp = parseInt(interaction.fields.getTextInputValue('mp_val'), 10);
+      if (isNaN(hp) || isNaN(mp)) {
+        return interaction.reply({ content: '❌ กรุณากรอกค่า HP และ MP เป็นตัวเลข', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const char = await Character.findByIdAndUpdate(charId, { $set: { hp, mp } }, { new: true });
+      return interaction.reply({
+        content: `✅ อัปเดตสเตตัสของ **${char.name}** เรียบร้อยแล้ว (❤️ HP: \`${char.hp}\` | 💧 MP: \`${char.mp}\`)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 3. เพิ่ม/แก้หมายเหตุผู้เล่น
+    if (category === 'prof_note') {
+      const charId = mode;
+      const note = interaction.fields.getTextInputValue('note_text').trim();
+      const char = await Character.findByIdAndUpdate(charId, { $set: { note } }, { new: true });
+      return interaction.reply({
+        content: `✅ อัปเดตหมายเหตุของ **${char.name}** เรียบร้อยแล้ว:\n> ${char.note}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 4. ตั้งค่าเพิ่ม HP/MP ให้ไอเท็ม
+    if (category === 'item_stat') {
+      const itemId = mode;
+      const hpBonus = parseInt(interaction.fields.getTextInputValue('hp_bonus'), 10) || 0;
+      const mpBonus = parseInt(interaction.fields.getTextInputValue('mp_bonus'), 10) || 0;
+
+      const item = await ShopItem.findByIdAndUpdate(
+        itemId,
+        { $set: { hpBonus, mpBonus } },
+        { new: true }
+      );
+      return interaction.reply({
+        content: `✅ ตั้งค่าโบนัสสเตตัสให้ ${item.icon} **${item.name}** เรียบร้อยแล้ว (❤️ HP: \`${hpBonus >= 0 ? `+${hpBonus}` : hpBonus}\` | 💧 MP: \`${mpBonus >= 0 ? `+${mpBonus}` : mpBonus}\`)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // 5. จัดการเงิน
     if (category === 'money') {
       const targetUserId = param1;
       const amount = parseInt(interaction.fields.getTextInputValue('amount_input'), 10);
@@ -548,7 +789,7 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // สร้าง / แก้ไข / เปิดวางขายไอเท็ม
+    // 6. สร้าง / แก้ไข / เปิดวางขายไอเท็ม
     if (category === 'item') {
       if (mode === 'open_shop') {
         const itemId = param1;
@@ -579,7 +820,6 @@ export async function handleStaffInteraction(interaction) {
       const rawStock = parseInt(interaction.fields.getTextInputValue('item_stock'), 10);
       const stock = isNaN(rawStock) || rawStock < -1 ? -1 : rawStock;
 
-      // เปิดขายอัตโนมัติถ้าตั้งราคาซื้อ > 0 และสต็อกไม่เป็น 0
       const shouldBeInShop = buyPrice > 0 && (stock === -1 || stock > 0);
       const stockText = stock === -1 ? 'ไม่จำกัดจำนวน' : `${stock} ชิ้น`;
 
@@ -624,7 +864,7 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // เสกหรือลบไอเท็มผู้เล่น
+    // 7. เสกหรือลบไอเท็มผู้เล่น
     if (category === 'inv') {
       const targetUserId = param1;
       const itemId = param2;
@@ -686,7 +926,7 @@ export async function handleStaffInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('สตาฟ')
-    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (จัดการเงิน, ไอเท็ม, ร้านค้า และตัวละคร)'),
+    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, ร้านค้า)'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
