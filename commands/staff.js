@@ -21,6 +21,7 @@ import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 import { getActiveCharacter } from './char.js';
 import { buildProfilePanel, formatRoleplayClock } from './profile.js';
+import { GAME_META, getGameConfig } from './gamble.js';
 
 const ITEMS_PER_PAGE = 10;
 const staffState = new Map();
@@ -115,7 +116,7 @@ export async function buildStaffPanel(interaction) {
     );
   }
 
-  // 3. แถวเปลี่ยนหน้า + รีเฟรช + ตั้งนาฬิกาโรล
+  // 3. แถวเปลี่ยนหน้า + รีเฟรช + ตั้งนาฬิกาโรล + ตั้งค่าเกมพนัน
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -135,11 +136,15 @@ export async function buildStaffPanel(interaction) {
       new ButtonBuilder()
         .setCustomId('staff_clock_set')
         .setLabel('⏰ ตั้งนาฬิกาโรล')
-        .setStyle(ButtonStyle.Primary)
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('staff_gamble_menu')
+        .setLabel('🎲 ตั้งค่าเกมพนัน')
+        .setStyle(ButtonStyle.Danger)
     )
   );
 
-  // 4. แถวจัดการโปรไฟล์ผู้เล่นครบทุกช่อง (ดูโปรไฟล์ / แก้ข้อมูลพื้นฐาน / แก้ HP-MP / แก้หมายเหตุ)
+  // 4. แถวจัดการโปรไฟล์ผู้เล่นครบทุกช่อง
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -261,7 +266,70 @@ export async function handleStaffInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
+  // เลือกเกมพนันที่จะปรับเรท/เงินขั้นต่ำ
+  if (interaction.isStringSelectMenu() && interaction.customId === 'staff_gamble_select') {
+    const gameKey = interaction.values[0];
+    const meta = GAME_META[gameKey];
+    const gCfg = getGameConfig(config, gameKey);
+
+    const modal = new ModalBuilder()
+      .setCustomId(`staff_modal:gamble:${gameKey}`)
+      .setTitle(`🎲 ตั้งค่า: ${meta.name}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('min_bet')
+            .setLabel(`เงินเดิมพันขั้นต่ำ (${currencyName})`)
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(gCfg.minBet))
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('win_rate')
+            .setLabel('โอกาสชนะ % (ใส่ตัวเลข 0 - 100)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(gCfg.winRate))
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('payout_mult')
+            .setLabel('ตัวคูณเงินรางวัลเมื่อชนะ (เช่น 2 = 2 เท่า)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(gCfg.payoutMultiplier))
+            .setRequired(true)
+        )
+      );
+    return interaction.showModal(modal);
+  }
+
   if (interaction.isButton()) {
+    // เปิดหน้าต่างเลือกเกมพนันเพื่อปรับเรทและขั้นต่ำ
+    if (interaction.customId === 'staff_gamble_menu') {
+      const lines = Object.entries(GAME_META).map(([key, info]) => {
+        const g = getGameConfig(config, key);
+        return `${info.icon} **${info.name}** — ขั้นต่ำ: \`${g.minBet}\` | โอกาสชนะ: \`${g.winRate}%\` | ตัวคูณ: \`${g.payoutMultiplier}x\``;
+      });
+
+      const select = new StringSelectMenuBuilder()
+        .setCustomId('staff_gamble_select')
+        .setPlaceholder('เลือกเกมพนันที่ต้องการปรับเงินขั้นต่ำและเรทการชนะ...')
+        .addOptions(
+          Object.entries(GAME_META).map(([key, info]) => ({
+            label: `${info.icon} ${info.name}`,
+            description: 'กดเพื่อปรับเงินขั้นต่ำ โอกาสชนะ (%) และตัวคูณรางวัล',
+            value: key,
+          }))
+        );
+
+      return interaction.reply({
+        content: `🎲 **ตั้งค่าอัตราจ่ายและเงินขั้นต่ำเกมพนันทั้ง 6 เกม**\n${lines.join('\n')}`,
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
     if (interaction.customId === 'staff_page_prev') {
       state.page = Math.max(0, state.page - 1);
       const container = await buildStaffPanel(interaction);
@@ -279,7 +347,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ตั้งนาฬิกาเฉพาะของโรล
     if (interaction.customId === 'staff_clock_set') {
       const modal = new ModalBuilder()
         .setCustomId('staff_modal:clock:set')
@@ -316,7 +383,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ดูโปรไฟล์ผู้เล่นที่เลือก
     if (interaction.customId === 'staff_prof_view') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -332,7 +398,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // แก้ไขข้อมูลพื้นฐานโปรไฟล์ผู้เล่นทั้งหมด (ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
     if (interaction.customId === 'staff_prof_info') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -390,7 +455,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // แก้ไขสเตตัส HP/MP ของผู้เล่น
     if (interaction.customId === 'staff_prof_stat') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -424,7 +488,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // เพิ่ม/แก้ไขหมายเหตุให้ผู้เล่น
     if (interaction.customId === 'staff_prof_note') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -450,7 +513,6 @@ export async function handleStaffInteraction(interaction) {
       return interaction.showModal(modal);
     }
 
-    // ตั้งค่าเพิ่ม HP/MP ให้ไอเท็มที่เลือก
     if (interaction.customId === 'staff_item_stat') {
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ก่อน', flags: [MessageFlags.Ephemeral] });
@@ -736,7 +798,33 @@ export async function handleStaffInteraction(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
 
-    // 1. ตั้งนาฬิกาโรล
+    // บันทึกการตั้งค่าเกมพนัน
+    if (category === 'gamble') {
+      const gameKey = mode;
+      const meta = GAME_META[gameKey];
+      const minBet = Math.max(1, parseInt(interaction.fields.getTextInputValue('min_bet'), 10) || 10);
+      const winRate = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('win_rate')) || 50));
+      const payoutMultiplier = Math.max(1.1, parseFloat(interaction.fields.getTextInputValue('payout_mult')) || 2);
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            [`gambleSettings.${gameKey}`]: { minBet, winRate, payoutMultiplier },
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตการตั้งค่าเกม **${meta.icon} ${meta.name}** เรียบร้อยแล้ว!\n` +
+          `• เงินเดิมพันขั้นต่ำ: \`${minBet.toLocaleString()}\` ${currencyName}\n` +
+          `• โอกาสชนะ: \`${winRate}%\`\n` +
+          `• ตัวคูณรางวัลเมื่อชนะ: \`${payoutMultiplier}x\``,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
     if (category === 'clock') {
       const eraLabel = interaction.fields.getTextInputValue('era_label').trim();
       const timeStr = interaction.fields.getTextInputValue('time_str').trim();
@@ -773,7 +861,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 2. แก้ข้อมูลพื้นฐานโปรไฟล์ผู้เล่นทั้งหมด (ชื่อ, เผ่าพันธุ์, อายุ, อาชีพ, ฝ่าย)
     if (category === 'prof_info') {
       const charId = mode;
       const name = interaction.fields.getTextInputValue('char_name').trim();
@@ -797,7 +884,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 3. แก้สเตตัส HP/MP ผู้เล่น
     if (category === 'prof_stat') {
       const charId = mode;
       const hp = parseInt(interaction.fields.getTextInputValue('hp_val'), 10);
@@ -813,7 +899,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 4. เพิ่ม/แก้หมายเหตุผู้เล่น
     if (category === 'prof_note') {
       const charId = mode;
       const note = interaction.fields.getTextInputValue('note_text').trim();
@@ -824,7 +909,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 5. ตั้งค่าเพิ่ม HP/MP ให้ไอเท็ม
     if (category === 'item_stat') {
       const itemId = mode;
       const hpBonus = parseInt(interaction.fields.getTextInputValue('hp_bonus'), 10) || 0;
@@ -841,7 +925,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // 6. จัดการเงิน
     if (category === 'money') {
       const targetUserId = param1;
       const amount = parseInt(interaction.fields.getTextInputValue('amount_input'), 10);
@@ -881,7 +964,6 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // 7. สร้าง / แก้ไข / เปิดวางขายไอเท็ม
     if (category === 'item') {
       if (mode === 'open_shop') {
         const itemId = param1;
@@ -956,7 +1038,6 @@ export async function handleStaffInteraction(interaction) {
       }
     }
 
-    // 8. เสกหรือลบไอเท็มผู้เล่น
     if (category === 'inv') {
       const targetUserId = param1;
       const itemId = param2;
@@ -1018,7 +1099,7 @@ export async function handleStaffInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('สตาฟ')
-    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, ร้านค้า)'),
+    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, ร้านค้า, เกมพนัน)'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });

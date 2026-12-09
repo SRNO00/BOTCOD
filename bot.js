@@ -19,6 +19,7 @@ import profileCommand, { handleProfileInteraction } from './commands/profile.js'
 import walletCommand, { buildMoneyPanel } from './commands/wallet.js';
 import bagCommand, { handleBagInteraction } from './commands/bag.js';
 import shopCommand, { handleShopInteraction } from './commands/shop.js';
+import gambleCommand, { handleGambleInteraction } from './commands/gamble.js';
 import staffCommand, { handleStaffInteraction } from './commands/staff.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
@@ -43,6 +44,7 @@ commands.set(profileCommand.data.name, profileCommand);
 commands.set(walletCommand.data.name, walletCommand);
 commands.set(bagCommand.data.name, bagCommand);
 commands.set(shopCommand.data.name, shopCommand);
+commands.set(gambleCommand.data.name, gambleCommand);
 commands.set(staffCommand.data.name, staffCommand);
 
 const selectedTargets = new Map();
@@ -61,7 +63,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     await rest.put(Routes.applicationCommands(readyClient.user.id), {
       body: commandData,
     });
-    console.log('✅ ลงทะเบียนคำสั่งครบทุกคำสั่ง (รวม /โปรไฟล์) เรียบร้อย!');
+    console.log('✅ ลงทะเบียนคำสั่งครบทุกคำสั่ง (รวม /พนัน) เรียบร้อย!');
   } catch (error) {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
@@ -92,6 +94,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (interaction.customId?.startsWith('shop_')) {
       await handleShopInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('gamble_')) {
+      await handleGambleInteraction(interaction);
       return;
     }
 
