@@ -40,9 +40,13 @@ export async function buildShopPanel(interaction) {
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
-  const items = await ShopItem.find({ guildId, inShop: true });
+  // แสดงเฉพาะสินค้าที่เปิดขาย และ (ไม่จำกัดจำนวน หรือ มีคงเหลือมากกว่า 0)
+  const items = await ShopItem.find({
+    guildId,
+    inShop: true,
+    $or: [{ stock: -1 }, { stock: { $gt: 0 } }],
+  });
 
-  // คำนวณหน้า (หน้าละ 10 ชิ้น)
   const totalPages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
   if (state.page >= totalPages) state.page = totalPages - 1;
   if (state.page < 0) state.page = 0;
@@ -52,20 +56,22 @@ export async function buildShopPanel(interaction) {
 
   const listText = pageItems.length
     ? pageItems
-        .map(
-          (it, i) =>
-            `**${startIdx + i + 1}.** ${it.icon} **${it.name}** — ${currencyIcon} \`${it.buyPrice.toLocaleString()}\` ${currencyName}`
-        )
+        .map((it, i) => {
+          const stockText = it.stock === -1 ? 'ไม่จำกัด' : `เหลือ \`${it.stock}\` ชิ้น`;
+          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** — ${currencyIcon} \`${it.buyPrice.toLocaleString()}\` ${currencyName} *(${stockText})*`;
+        })
         .join('\n')
     : '*ยังไม่มีสินค้าวางจำหน่ายในร้านค้าขณะนี้*';
 
   let detailText = '';
   const selectedItem = items.find((it) => it._id.toString() === state.selectedItemId);
   if (selectedItem) {
+    const stockDetail = selectedItem.stock === -1 ? 'ไม่จำกัดจำนวน' : `คงเหลือในร้าน \`${selectedItem.stock}\` ชิ้น`;
     detailText =
       `\n\n📌 **รายละเอียดสินค้า:** ${selectedItem.icon} **${selectedItem.name}**\n` +
       `> ${selectedItem.description}\n` +
-      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName}`;
+      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName}\n` +
+      `> สถานะสินค้า: ${stockDetail}`;
   } else {
     state.selectedItemId = null;
   }
@@ -83,18 +89,20 @@ export async function buildShopPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // Dropdown เลือกสินค้าเฉพาะ 10 ชิ้นในหน้านี้
   if (pageItems.length > 0) {
     const selectMenu = new StringSelectMenuBuilder()
       .setCustomId('shop_select_item')
       .setPlaceholder('เลือกสินค้าในหน้านี้เพื่อดูรายละเอียดและสั่งซื้อ...')
       .addOptions(
-        pageItems.map((it) => ({
-          label: `${it.icon || '📦'} ${it.name} (${it.buyPrice.toLocaleString()} ${currencyName})`.slice(0, 100),
-          description: (it.description || 'ไม่มีคำอธิบาย').slice(0, 100),
-          value: it._id.toString(),
-          default: it._id.toString() === state.selectedItemId,
-        }))
+        pageItems.map((it) => {
+          const stockTag = it.stock === -1 ? 'ไม่จำกัด' : `เหลือ ${it.stock}`;
+          return {
+            label: `${it.icon || '📦'} ${it.name} (${it.buyPrice.toLocaleString()} ${currencyName} | ${stockTag})`.slice(0, 100),
+            description: (it.description || 'ไม่มีคำอธิบาย').slice(0, 100),
+            value: it._id.toString(),
+            default: it._id.toString() === state.selectedItemId,
+          };
+        })
       );
     container.addActionRowComponents(new ActionRowBuilder().addComponents(selectMenu));
   }
@@ -194,8 +202,16 @@ export async function handleShopInteraction(interaction) {
     }
 
     const item = await ShopItem.findById(itemId);
-    if (!item || !item.inShop) {
-      return interaction.reply({ content: '❌ สินค้านี้ไม่มีวางจำหน่ายแล้ว', flags: [MessageFlags.Ephemeral] });
+    if (!item || !item.inShop || (item.stock !== -1 && item.stock <= 0)) {
+      return interaction.reply({ content: '❌ สินค้านี้หมดหรือปิดวางจำหน่ายแล้ว', flags: [MessageFlags.Ephemeral] });
+    }
+
+    // เช็กจำนวนสินค้าในร้านว่าพอให้ซื้อไหม
+    if (item.stock !== -1 && qty > item.stock) {
+      return interaction.reply({
+        content: `❌ สินค้า **${item.name}** ในร้านมีเหลือเพียง \`${item.stock}\` ชิ้นเท่านั้น`,
+        flags: [MessageFlags.Ephemeral],
+      });
     }
 
     const totalCost = item.buyPrice * qty;
@@ -207,9 +223,22 @@ export async function handleShopInteraction(interaction) {
       });
     }
 
+    // 1. หักเงินผู้ซื้อ
     wallet.balance -= totalCost;
     await wallet.save();
 
+    // 2. หักสต็อกสินค้าในร้าน (ถ้าไม่ได้ตั้งเป็น -1 ไม่จำกัด)
+    let soldOutNote = '';
+    if (item.stock !== -1) {
+      item.stock = Math.max(0, item.stock - qty);
+      if (item.stock === 0) {
+        item.inShop = false; // ขายครบจำนวนแล้ว ซ่อนจากหน้าร้านอัตโนมัติ (แต่ยังอยู่ในรายการไอเท็มของสตาฟ)
+        soldOutNote = '\n*(สินค้าชิ้นนี้ถูกซื้อจนหมดสต็อกและนำออกจากหน้าร้านแล้ว)*';
+      }
+      await item.save();
+    }
+
+    // 3. เพิ่มไอเท็มเข้ากระเป๋าตัวละคร
     let inv = await PlayerInventory.findOne({ characterId: activeChar._id, guildId });
     if (!inv) {
       inv = await PlayerInventory.create({
@@ -226,7 +255,7 @@ export async function handleShopInteraction(interaction) {
     await inv.save();
 
     return interaction.reply({
-      content: `🛒 ตัวละคร **${activeChar.name}** ซื้อ ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น สำเร็จ! (จ่ายไป \`${totalCost.toLocaleString()}\` ${currencyName} ${currencyIcon})`,
+      content: `🛒 ตัวละคร **${activeChar.name}** ซื้อ ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น สำเร็จ! (จ่ายไป \`${totalCost.toLocaleString()}\` ${currencyName} ${currencyIcon})${soldOutNote}`,
       flags: [MessageFlags.Ephemeral],
     });
   }
