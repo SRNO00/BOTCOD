@@ -70,6 +70,7 @@ export const PET_SPECIES = [
 ];
 
 const petPageMap = new Map();
+const staffPetPageMap = new Map();
 
 export function getPetPrice(config, speciesKey) {
   const defaultPrice = config?.petSettings?.defaultPrice ?? 500;
@@ -154,7 +155,7 @@ export async function buildPetPanel(interaction, activeChar, bannerMsg = '') {
   let shopText =
     `### 🐾 ร้านรับเลี้ยงสัตว์คู่ใจ (หน้า ${safePage + 1}/${totalPages})\n` +
     `🎭 ตัวละคร: **${activeChar.name}** | ยอดเงินคงเหลือ: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n` +
-    `> *ลูบหัวน้องได้วันละ 1 ครั้ง (ตามเวลาจริง) หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (`/หวย`) ของคุณทันที!*\n\n` +
+    `> *ลูบหัวน้องได้วันละ 1 ครั้ง (ตามเวลาจริง) หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (/หวย) ของคุณทันที!*\n\n` +
     `${listLines}`;
 
   if (bannerMsg) {
@@ -201,6 +202,168 @@ export async function buildPetPanel(interaction, activeChar, bannerMsg = '') {
   }
 
   return container;
+}
+
+// สร้างหน้าต่างให้สตาฟดูรายการสัตว์เลี้ยงทั้งหมดในเซิร์ฟเวอร์และกดลบได้
+export async function buildStaffPetManagePanel(interaction, selectedPetId = null, bannerMsg = '') {
+  const guildId = interaction.guild.id;
+  const staffId = interaction.user.id;
+
+  const allPets = await CharacterPet.find({ guildId })
+    .populate('characterId', 'name')
+    .sort({ _id: -1 });
+
+  const page = staffPetPageMap.get(staffId) || 0;
+  const pageSize = 15;
+  const totalPages = Math.max(1, Math.ceil(allPets.length / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  staffPetPageMap.set(staffId, safePage);
+
+  const pageItems = allPets.slice(safePage * pageSize, (safePage + 1) * pageSize);
+
+  const lines = pageItems.length
+    ? pageItems
+        .map((p, idx) => {
+          const sp = PET_SPECIES.find((s) => s.key === p.speciesKey) || { icon: '🐾', name: p.speciesKey };
+          const charName = p.characterId?.name || 'ไม่ทราบชื่อตัวละคร';
+          const isSelected = selectedPetId && String(p._id) === String(selectedPetId);
+          return `${isSelected ? '👉 ' : '• '}**#${safePage * pageSize + idx + 1}** ${sp.icon} **${p.petName}** (${sp.name}) — ตัวละคร: **${charName}** (<@${p.userId}>)`;
+        })
+        .join('\n')
+    : '*ยังไม่มีตัวละครใดรับเลี้ยงสัตว์ในเซิร์ฟเวอร์นี้*';
+
+  let text =
+    `### 🛡️ จัดการและลบสัตว์เลี้ยงผู้เล่น (หน้า ${safePage + 1}/${totalPages})\n` +
+    `• **สัตว์เลี้ยงทั้งหมดในระบบ:** \`${allPets.length}\` ตัว\n\n` +
+    `${lines}`;
+
+  if (bannerMsg) {
+    text += `\n\n${bannerMsg}`;
+  }
+
+  const container = new ContainerBuilder()
+    .setAccentColor(0xef4444)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+
+  if (pageItems.length > 0) {
+    const select = new StringSelectMenuBuilder()
+      .setCustomId('pet_staff_select')
+      .setPlaceholder('เลือกสัตว์เลี้ยงที่ต้องการตรวจสอบหรือลบ...')
+      .addOptions(
+        pageItems.map((p) => {
+          const sp = PET_SPECIES.find((s) => s.key === p.speciesKey) || { icon: '🐾', name: p.speciesKey };
+          const charName = p.characterId?.name || 'ไม่ทราบตัวละคร';
+          return {
+            label: `${p.petName} (${sp.name}) — ของ ${charName}`.slice(0, 100),
+            description: `เจ้าของไอดี: ${p.userId}`.slice(0, 100),
+            emoji: sp.icon,
+            value: String(p._id),
+            default: selectedPetId ? String(p._id) === String(selectedPetId) : false,
+          };
+        })
+      );
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
+  }
+
+  const actionButtons = [];
+
+  if (selectedPetId) {
+    actionButtons.push(
+      new ButtonBuilder()
+        .setCustomId(`pet_staff_delete:${selectedPetId}`)
+        .setLabel('🗑️ ยืนยันลบสัตว์เลี้ยงตัวนี้')
+        .setStyle(ButtonStyle.Danger)
+    );
+  }
+
+  if (totalPages > 1) {
+    actionButtons.push(
+      new ButtonBuilder()
+        .setCustomId('pet_staff_prev')
+        .setLabel('◀️ หน้าก่อน')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage <= 0),
+      new ButtonBuilder()
+        .setCustomId('pet_staff_next')
+        .setLabel('หน้าถัดไป ▶️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage >= totalPages - 1)
+    );
+  }
+
+  if (actionButtons.length > 0) {
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(actionButtons));
+  }
+
+  return container;
+}
+
+// จัดการปุ่มและเมนูฝั่งสตาฟ (customId ขึ้นต้นด้วย pet_staff_)
+export async function handleStaffPetManageInteraction(interaction) {
+  if (!interaction.customId?.startsWith('pet_staff_')) return false;
+
+  const guildId = interaction.guild.id;
+  const staffId = interaction.user.id;
+  const config = await GuildConfig.findOne({ guildId });
+  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
+
+  if (!isStaff) {
+    await interaction.reply({
+      content: '🚫 เฉพาะ **สตาฟ** เท่านั้นที่ใช้งานเมนูนี้ได้',
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'pet_staff_open') {
+    const container = await buildStaffPetManagePanel(interaction);
+    await interaction.reply({
+      components: [container],
+      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  if (interaction.isStringSelectMenu() && interaction.customId === 'pet_staff_select') {
+    const selectedId = interaction.values[0];
+    const container = await buildStaffPetManagePanel(
+      interaction,
+      selectedId,
+      '⚠️ *กดปุ่มสีแดงด้านล่างเพื่อลบสัตว์เลี้ยงที่เลือกออกจากตัวละครทันที*'
+    );
+    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId.startsWith('pet_staff_delete:')) {
+    const petId = interaction.customId.replace('pet_staff_delete:', '');
+    const deleted = await CharacterPet.findOneAndDelete({ _id: petId, guildId }).populate('characterId', 'name');
+
+    const msg = deleted
+      ? `✅ ลบสัตว์เลี้ยง **${deleted.petName}** ของตัวละคร **${deleted.characterId?.name || 'ไม่ทราบชื่อ'}** (<@${deleted.userId}>) เรียบร้อยแล้ว`
+      : '⚠️ ไม่พบข้อมูลสัตว์เลี้ยงดังกล่าว (อาจถูกลบไปแล้ว)';
+
+    const container = await buildStaffPetManagePanel(interaction, null, msg);
+    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'pet_staff_prev') {
+    staffPetPageMap.set(staffId, Math.max(0, (staffPetPageMap.get(staffId) || 0) - 1));
+    const container = await buildStaffPetManagePanel(interaction);
+    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return true;
+  }
+
+  if (interaction.isButton() && interaction.customId === 'pet_staff_next') {
+    staffPetPageMap.set(staffId, (staffPetPageMap.get(staffId) || 0) + 1);
+    const container = await buildStaffPetManagePanel(interaction);
+    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return true;
+  }
+
+  return false;
 }
 
 export async function handlePetInteraction(interaction) {
@@ -442,166 +605,3 @@ export default {
     });
   },
 };
-const staffPetPageMap = new Map();
-
-// สร้างหน้าต่างให้สตาฟดูรายการสัตว์เลี้ยงทั้งหมดในเซิร์ฟเวอร์และกดลบได้
-export async function buildStaffPetManagePanel(interaction, selectedPetId = null, bannerMsg = '') {
-  const guildId = interaction.guild.id;
-  const staffId = interaction.user.id;
-
-  const allPets = await CharacterPet.find({ guildId })
-    .populate('characterId', 'name')
-    .sort({ _id: -1 });
-
-  const page = staffPetPageMap.get(staffId) || 0;
-  const pageSize = 15;
-  const totalPages = Math.max(1, Math.ceil(allPets.length / pageSize));
-  const safePage = Math.min(page, totalPages - 1);
-  staffPetPageMap.set(staffId, safePage);
-
-  const pageItems = allPets.slice(safePage * pageSize, (safePage + 1) * pageSize);
-
-  const lines = pageItems.length
-    ? pageItems
-        .map((p, idx) => {
-          const sp = PET_SPECIES.find((s) => s.key === p.speciesKey) || { icon: '🐾', name: p.speciesKey };
-          const charName = p.characterId?.name || 'ไม่ทราบชื่อตัวละคร';
-          const isSelected = selectedPetId && String(p._id) === String(selectedPetId);
-          return `${isSelected ? '👉 ' : '• '}**#${safePage * pageSize + idx + 1}** ${sp.icon} **${p.petName}** (${sp.name}) — ตัวละคร: **${charName}** (<@${p.userId}>)`;
-        })
-        .join('\n')
-    : '*ยังไม่มีตัวละครใดรับเลี้ยงสัตว์ในเซิร์ฟเวอร์นี้*';
-
-  let text =
-    `### 🛡️ จัดการและลบสัตว์เลี้ยงผู้เล่น (หน้า ${safePage + 1}/${totalPages})\n` +
-    `• **สัตว์เลี้ยงทั้งหมดในระบบ:** \`${allPets.length}\` ตัว\n\n` +
-    `${lines}`;
-
-  if (bannerMsg) {
-    text += `\n\n${bannerMsg}`;
-  }
-
-  const container = new ContainerBuilder()
-    .setAccentColor(0xef4444)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text))
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-
-  if (pageItems.length > 0) {
-    const select = new StringSelectMenuBuilder()
-      .setCustomId('pet_staff_select')
-      .setPlaceholder('เลือกสัตว์เลี้ยงที่ต้องการตรวจสอบหรือลบ...')
-      .addOptions(
-        pageItems.map((p) => {
-          const sp = PET_SPECIES.find((s) => s.key === p.speciesKey) || { icon: '🐾', name: p.speciesKey };
-          const charName = p.characterId?.name || 'ไม่ทราบตัวละคร';
-          return {
-            label: `${p.petName} (${sp.name}) — ของ ${charName}`.slice(0, 100),
-            description: `เจ้าของไอดี: ${p.userId}`.slice(0, 100),
-            emoji: sp.icon,
-            value: String(p._id),
-            default: selectedPetId ? String(p._id) === String(selectedPetId) : false,
-          };
-        })
-      );
-    container.addActionRowComponents(new ActionRowBuilder().addComponents(select));
-  }
-
-  const actionButtons = [];
-
-  if (selectedPetId) {
-    actionButtons.push(
-      new ButtonBuilder()
-        .setCustomId(`pet_staff_delete:${selectedPetId}`)
-        .setLabel('🗑️ ยืนยันลบสัตว์เลี้ยงตัวนี้')
-        .setStyle(ButtonStyle.Danger)
-    );
-  }
-
-  if (totalPages > 1) {
-    actionButtons.push(
-      new ButtonBuilder()
-        .setCustomId('pet_staff_prev')
-        .setLabel('◀️ หน้าก่อน')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(safePage <= 0),
-      new ButtonBuilder()
-        .setCustomId('pet_staff_next')
-        .setLabel('หน้าถัดไป ▶️')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(safePage >= totalPages - 1)
-    );
-  }
-
-  if (actionButtons.length > 0) {
-    container.addActionRowComponents(new ActionRowBuilder().addComponents(actionButtons));
-  }
-
-  return container;
-}
-
-// จัดการปุ่มและเมนูฝั่งสตาฟ (customId ขึ้นต้นด้วย pet_staff_)
-export async function handleStaffPetManageInteraction(interaction) {
-  if (!interaction.customId?.startsWith('pet_staff_')) return false;
-
-  const guildId = interaction.guild.id;
-  const staffId = interaction.user.id;
-  const config = await GuildConfig.findOne({ guildId });
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
-
-  if (!isStaff) {
-    await interaction.reply({
-      content: '🚫 เฉพาะ **สตาฟ** เท่านั้นที่ใช้งานเมนูนี้ได้',
-      flags: [MessageFlags.Ephemeral],
-    });
-    return true;
-  }
-
-  if (interaction.isButton() && interaction.customId === 'pet_staff_open') {
-    const container = await buildStaffPetManagePanel(interaction);
-    await interaction.reply({
-      components: [container],
-      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
-    });
-    return true;
-  }
-
-  if (interaction.isStringSelectMenu() && interaction.customId === 'pet_staff_select') {
-    const selectedId = interaction.values[0];
-    const container = await buildStaffPetManagePanel(
-      interaction,
-      selectedId,
-      '⚠️ *กดปุ่มสีแดงด้านล่างเพื่อลบสัตว์เลี้ยงที่เลือกออกจากตัวละครทันที*'
-    );
-    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    return true;
-  }
-
-  if (interaction.isButton() && interaction.customId.startsWith('pet_staff_delete:')) {
-    const petId = interaction.customId.replace('pet_staff_delete:', '');
-    const deleted = await CharacterPet.findOneAndDelete({ _id: petId, guildId }).populate('characterId', 'name');
-
-    const msg = deleted
-      ? `✅ ลบสัตว์เลี้ยง **${deleted.petName}** ของตัวละคร **${deleted.characterId?.name || 'ไม่ทราบชื่อ'}** (<@${deleted.userId}>) เรียบร้อยแล้ว`
-      : '⚠️ ไม่พบข้อมูลสัตว์เลี้ยงดังกล่าว (อาจถูกลบไปแล้ว)';
-
-    const container = await buildStaffPetManagePanel(interaction, null, msg);
-    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    return true;
-  }
-
-  if (interaction.isButton() && interaction.customId === 'pet_staff_prev') {
-    staffPetPageMap.set(staffId, Math.max(0, (staffPetPageMap.get(staffId) || 0) - 1));
-    const container = await buildStaffPetManagePanel(interaction);
-    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    return true;
-  }
-
-  if (interaction.isButton() && interaction.customId === 'pet_staff_next') {
-    staffPetPageMap.set(staffId, (staffPetPageMap.get(staffId) || 0) + 1);
-    const container = await buildStaffPetManagePanel(interaction);
-    await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
-    return true;
-  }
-
-  return false;
-}

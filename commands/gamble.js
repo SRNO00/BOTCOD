@@ -25,7 +25,7 @@ export const GAME_META = {
   hilow: { name: 'Lower or Higher (สูงหรือต่ำ)', icon: '🔼', desc: 'ทายไพ่ใบถัดไปว่าจะสูงกว่าหรือต่ำกว่าใบแรก' },
   roulette: { name: 'Roulette (รูเล็ต)', icon: '🎡', desc: 'สุ่มเลข 0-36 จริง (แทงสีแดง สีดำ หรือเลข 0)' },
   race: { name: 'Race (แข่งม้า)', icon: '🏇', desc: 'เลือกม้าแข่งหมายเลข 1-4 ลุ้นเข้าเส้นชัย' },
-  shots: { name: 'Shots (ค็อกเทลมีพิษ)', icon: '🍸', desc: 'โฮสต์ใส่พิษ 3 จาก 5 แก้ว ผู้เล่น 2 คนผลัดกันหยิบ' },
+  shots: { name: 'Shots (ค็อกเทลมีพิษ)', icon: '🍸', desc: 'ระบบสุ่มใส่พิษ 3 จาก 5 แก้ว ผู้เล่น 2 คนผลัดกันหยิบ' },
 };
 
 const gambleSessions = new Map();
@@ -107,12 +107,10 @@ function calcBjScore(cards) {
 }
 
 // ============================================================================
-// UI สำหรับเกม SHOTS (ค็อกเทลใดมีพิษ? โฮสต์ 1 + ผู้เล่น 2 คน)
+// UI สำหรับเกม SHOTS (ระบบเป็นโฮสต์สุ่มยาพิษ 3 จาก 5 แก้ว — ผู้เล่น 2 คน)
 // ============================================================================
 function buildShotsLobbyContainer(lobby, statusLog = '') {
   const {
-    hostId,
-    hostCharName,
     bet,
     stakeNote,
     currencyIcon,
@@ -140,25 +138,21 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
           return `${badge} **ผู้เล่น #${idx + 1}:** **${p.charName}** (<@${p.userId}>)${isTurn ? ' **[ถึงคิวเลือกแก้ว!]**' : ''}`;
         })
         .join('\n')
-    : '*ยังไม่มีผู้เล่นเข้าร่วม (ต้องการผู้เล่น 2 คน ไม่รวมโฮสต์)*';
+    : '*ยังไม่มีผู้เล่นเข้าร่วม*';
 
   let phaseInfo = '';
   if (status === 'waiting') {
-    phaseInfo = `\n\n⏳ **สถานะ:** รอผู้เล่นเข้าร่วมวง (\`${players.length}/2\` คน)`;
-  } else if (status === 'host_setup') {
-    phaseInfo =
-      `\n\n🧪 **ขั้นตอนของโฮสต์ (<@${hostId}>):**\n` +
-      `โฮสต์กำลังผสมค็อกเทล 5 แก้ว และใส่ **ยาพิษ จำนวน \`${poisonIndices.length}/3\` แก้ว** *(กดปุ่มเลือกแก้วด้านล่างหรือกดปุ่มสุ่ม)*`;
+    phaseInfo = `\n\n⏳ **สถานะ:** รอผู้เล่นคนที่ 2 กดเข้าร่วมวง (\`${players.length}/2\` คน)`;
   } else if (status === 'playing') {
     const currentPlayer = players[turnIndex];
     phaseInfo =
-      `\n\n🍸 **ค็อกเทลทั้ง 5 แก้วพร้อมเสิร์ฟ!** *(มีพิษซ่อนอยู่ 3 แก้ว)*\n` +
+      `\n\n🍸 **ระบบเสิร์ฟค็อกเทลทั้ง 5 แก้วแล้ว!** *(สุ่มซ่อนยาพิษไว้ 3 แก้วแบบลับสุดยอด)*\n` +
       `🎯 ถึงคิวของ **${currentPlayer.charName}** (<@${currentPlayer.userId}>) กดเลือกหยิบแก้วด้านล่าง!`;
   }
 
   let content =
     `### 🍸 เกม Shots — ค็อกเทลใดมีพิษ?\n` +
-    `🎩 **โฮสต์ (ผู้ผสมแก้ว):** **${hostCharName}** (<@${hostId}>) *(ไม่ร่วมลงเล่น)*\n` +
+    `🤖 **โฮสต์ (ผู้ผสมแก้ว):** **ระบบคาสิโน** *(สุ่มใส่ยาพิษ 3 จาก 5 แก้วอัตโนมัติ)*\n` +
     `💰 **เดิมพันคนละ:** ${currencyIcon} \`${bet.toLocaleString()}\` ${currencyName} | **รางวัลรวม: ${currencyIcon} \`${totalPot.toLocaleString()}\` ${currencyName}**${stakeDisplay}\n\n` +
     `**รายชื่อผู้เข้าแข่งขัน (2 คน):**\n${playerLines}${phaseInfo}`;
 
@@ -181,35 +175,8 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
           .setDisabled(players.length >= 2),
         new ButtonBuilder()
           .setCustomId('gamble_shots_cancel')
-          .setLabel('❌ ยกเลิกวง')
+          .setLabel('❌ ยกเลิกวง (คืนเงิน)')
           .setStyle(ButtonStyle.Danger)
-      )
-    );
-  } else if (status === 'host_setup') {
-    const glassButtons = [0, 1, 2, 3, 4].map((idx) => {
-      const hasPoison = poisonIndices.includes(idx);
-      return new ButtonBuilder()
-        .setCustomId(`gamble_shots_poison_${idx}`)
-        .setLabel(hasPoison ? `☠️ แก้ว #${idx + 1}` : `🍸 แก้ว #${idx + 1}`)
-        .setStyle(hasPoison ? ButtonStyle.Danger : ButtonStyle.Secondary);
-    });
-    container.addActionRowComponents(new ActionRowBuilder().addComponents(glassButtons));
-
-    container.addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('gamble_shots_random_poison')
-          .setLabel('🎲 สุ่มใส่พิษ 3 แก้ว')
-          .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-          .setCustomId('gamble_shots_serve')
-          .setLabel(`🍸 เสิร์ฟแก้ว (${poisonIndices.length}/3)`)
-          .setStyle(ButtonStyle.Success)
-          .setDisabled(poisonIndices.length !== 3),
-        new ButtonBuilder()
-          .setCustomId('gamble_shots_cancel')
-          .setLabel('❌ ยกเลิก')
-          .setStyle(ButtonStyle.Secondary)
       )
     );
   } else if (status === 'playing' || status === 'finished') {
@@ -395,7 +362,7 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
         new ActionRowBuilder().addComponents(
           new ButtonBuilder()
             .setCustomId('gamble_shots_open_modal')
-            .setLabel('🍸 เปิดวงเกม Shots (เป็นโฮสต์ผสมยาพิษ)')
+            .setLabel('🍸 เปิดวงดวล Shots (ระบบสุ่มยาพิษ 3/5 แก้ว)')
             .setStyle(ButtonStyle.Primary)
         )
       );
@@ -538,7 +505,7 @@ export async function handleGambleInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
-  // รับค่าเปิดวงเกม SHOTS จาก Modal
+  // รับค่าเปิดวงเกม SHOTS จาก Modal (ระบบเป็นโฮสต์ คนเปิดวงลงเล่นเป็นผู้เล่น #1)
   if (interaction.isModalSubmit() && interaction.customId === 'gamble_shots_modal_create') {
     const gCfg = getGameConfig(config, 'shots');
     const rawBet = parseInt(interaction.fields.getTextInputValue('shots_bet'), 10);
@@ -552,16 +519,34 @@ export async function handleGambleInteraction(interaction) {
       });
     }
 
+    if (bet > 0) {
+      const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
+      if (!wallet || wallet.balance < bet) {
+        return interaction.reply({
+          content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอสำหรับเปิดวงเดิมพัน \`${bet.toLocaleString()}\` ${currencyName}`,
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      wallet.balance -= bet;
+      await wallet.save();
+    }
+
     const lobby = {
       guildId,
-      hostId: userId,
-      hostCharName: activeChar.name,
+      creatorId: userId,
       bet,
       stakeNote,
       currencyIcon,
       currencyName,
       status: 'waiting',
-      players: [],
+      players: [
+        {
+          userId,
+          charId: activeChar._id.toString(),
+          charName: activeChar.name,
+          poisoned: false,
+        },
+      ],
       poisonIndices: [],
       pickedGlasses: {},
       turnIndex: 0,
@@ -569,11 +554,17 @@ export async function handleGambleInteraction(interaction) {
 
     const lobbyContainer = buildShotsLobbyContainer(
       lobby,
-      '📣 เปิดวงเรียบร้อย! ผู้เล่น 2 คนในห้องกดปุ่ม **🙋 เข้าร่วมเล่น** ได้เลย *(โฮสต์ไม่ร่วมลงเล่น)*'
+      '📣 เปิดวงเรียบร้อย! รอผู้เล่นคนที่ 2 ในห้องกดปุ่ม **🙋 เข้าร่วมเล่น** *(เมื่อครบ 2 คน ระบบจะสุ่มใส่ยาพิษ 3 จาก 5 แก้วอัตโนมัติ)*'
     );
 
     const targetChannel = interaction.channel || (await interaction.client.channels.fetch(interaction.channelId).catch(() => null));
     if (!targetChannel) {
+      if (bet > 0) {
+        await CharacterWallet.findOneAndUpdate(
+          { characterId: activeChar._id, guildId },
+          { $inc: { balance: bet } }
+        );
+      }
       return interaction.reply({
         content: '❌ ไม่สามารถส่งการ์ดวงเล่นลงในห้องนี้ได้ (กรุณาเช็กสิทธิ์ Send Messages ของบอทในห้องนี้)',
         flags: [MessageFlags.Ephemeral],
@@ -588,7 +579,7 @@ export async function handleGambleInteraction(interaction) {
     shotsLobbies.set(sentMsg.id, lobby);
 
     return interaction.reply({
-      content: '🍸 เปิดวงเกม **Shots (ค็อกเทลมีพิษ)** ในห้องนี้เรียบร้อยแล้ว! เมื่อผู้เล่นครบ 2 คน ระบบจะให้คุณเลือกใส่ยาพิษ 3 แก้วครับ',
+      content: '🍸 เปิดวงดวล **Shots (ค็อกเทลมีพิษ)** ในห้องนี้เรียบร้อยแล้ว! รอผู้เล่นคนที่ 2 กดเข้าร่วมได้เลยครับ',
       flags: [MessageFlags.Ephemeral],
     });
   }
@@ -598,7 +589,7 @@ export async function handleGambleInteraction(interaction) {
       const gCfg = getGameConfig(config, 'shots');
       const modal = new ModalBuilder()
         .setCustomId('gamble_shots_modal_create')
-        .setTitle('🍸 เปิดวงเกม Shots (โฮสต์ผสมยาพิษ)')
+        .setTitle('🍸 เปิดวงดวล Shots (ระบบสุ่มยาพิษ)')
         .addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
@@ -625,14 +616,8 @@ export async function handleGambleInteraction(interaction) {
       if (!lobby || lobby.status !== 'waiting') {
         return interaction.reply({ content: '⚠️ วงเกมนี้ปิดรับผู้เล่นแล้วครับ', flags: [MessageFlags.Ephemeral] });
       }
-      if (lobby.hostId === userId) {
-        return interaction.reply({
-          content: '🎩 คุณเป็น **โฮสต์ (ผู้ผสมแก้ว)** ของวงนี้ ไม่สามารถลงเล่นเองได้ครับ',
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
       if (lobby.players.some((p) => p.userId === userId)) {
-        return interaction.reply({ content: 'ℹ️ คุณเข้าร่วมวงเกมนี้แล้ว', flags: [MessageFlags.Ephemeral] });
+        return interaction.reply({ content: 'ℹ️ คุณอยู่ในวงเกมนี้แล้ว', flags: [MessageFlags.Ephemeral] });
       }
       if (lobby.players.length >= 2) {
         return interaction.reply({ content: '⚠️ ผู้เล่นครบ 2 คนแล้วครับ', flags: [MessageFlags.Ephemeral] });
@@ -657,91 +642,21 @@ export async function handleGambleInteraction(interaction) {
         poisoned: false,
       });
 
-      if (lobby.players.length === 2) {
-        lobby.status = 'host_setup';
-        const setupContainer = buildShotsLobbyContainer(
-          lobby,
-          `🧪 **ผู้เล่นครบ 2 คนแล้ว!** เชิญโฮสต์ <@${lobby.hostId}> กดเลือกใส่ **ยาพิษ 3 แก้ว** จาก 5 แก้วด้านล่าง!`
-        );
-        return interaction.update({ components: [setupContainer], flags: [MessageFlags.IsComponentsV2] });
-      }
-
-      const waitContainer = buildShotsLobbyContainer(
-        lobby,
-        `➕ **${activeChar.name}** (<@${userId}>) เข้าร่วมเล่นแล้ว! *(รอผู้เล่นอีก 1 คน)*`
-      );
-      return interaction.update({ components: [waitContainer], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    if (interaction.customId.startsWith('gamble_shots_poison_')) {
-      const lobby = shotsLobbies.get(interaction.message.id);
-      if (!lobby || lobby.status !== 'host_setup') {
-        return interaction.reply({ content: '⚠️ ไม่สามารถตั้งค่าพิษในขั้นตอนนี้ได้', flags: [MessageFlags.Ephemeral] });
-      }
-      if (lobby.hostId !== userId) {
-        return interaction.reply({ content: '🚫 เฉพาะ **โฮสต์** เท่านั้นที่เลือกใส่ยาพิษได้', flags: [MessageFlags.Ephemeral] });
-      }
-
-      const glassIdx = parseInt(interaction.customId.replace('gamble_shots_poison_', ''), 10);
-      const pos = lobby.poisonIndices.indexOf(glassIdx);
-
-      if (pos >= 0) {
-        lobby.poisonIndices.splice(pos, 1);
-      } else {
-        if (lobby.poisonIndices.length >= 3) {
-          return interaction.reply({
-            content: '⚠️ ใส่ยาพิษครบ 3 แก้วแล้ว! กดซ้ำที่แก้วเดิมหากต้องการเอาออก หรือกดปุ่ม **🍸 เสิร์ฟแก้ว**',
-            flags: [MessageFlags.Ephemeral],
-          });
-        }
-        lobby.poisonIndices.push(glassIdx);
-      }
-
-      const updated = buildShotsLobbyContainer(lobby);
-      return interaction.update({ components: [updated], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    if (interaction.customId === 'gamble_shots_random_poison') {
-      const lobby = shotsLobbies.get(interaction.message.id);
-      if (!lobby || lobby.status !== 'host_setup') {
-        return interaction.reply({ content: '⚠️ ไม่สามารถสุ่มพิษในขั้นตอนนี้ได้', flags: [MessageFlags.Ephemeral] });
-      }
-      if (lobby.hostId !== userId) {
-        return interaction.reply({ content: '🚫 เฉพาะ **โฮสต์** เท่านั้นที่กดสุ่มได้', flags: [MessageFlags.Ephemeral] });
-      }
-
+      // เมื่อผู้เล่นครบ 2 คน -> ระบบสุ่มใส่ยาพิษ 3 จาก 5 แก้วและเริ่มเกมทันที
       const pool = [0, 1, 2, 3, 4];
       for (let i = pool.length - 1; i > 0; i--) {
         const j = randInt(0, i);
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
       lobby.poisonIndices = pool.slice(0, 3);
-
-      const updated = buildShotsLobbyContainer(
-        lobby,
-        '🎲 โฮสต์สุ่มใส่ยาพิษครบ 3 แก้วแล้ว กดปุ่ม **🍸 เสิร์ฟแก้ว** เพื่อเริ่มเกมได้เลย!'
-      );
-      return interaction.update({ components: [updated], flags: [MessageFlags.IsComponentsV2] });
-    }
-
-    if (interaction.customId === 'gamble_shots_serve') {
-      const lobby = shotsLobbies.get(interaction.message.id);
-      if (!lobby || lobby.status !== 'host_setup') {
-        return interaction.reply({ content: '⚠️ เกมนี้เริ่มไปแล้ว', flags: [MessageFlags.Ephemeral] });
-      }
-      if (lobby.hostId !== userId) {
-        return interaction.reply({ content: '🚫 เฉพาะ **โฮสต์** เท่านั้นที่เสิร์ฟแก้วได้', flags: [MessageFlags.Ephemeral] });
-      }
-      if (lobby.poisonIndices.length !== 3) {
-        return interaction.reply({ content: '⚠️ ต้องใส่ยาพิษให้ครบ 3 แก้วก่อนเสิร์ฟครับ', flags: [MessageFlags.Ephemeral] });
-      }
-
       lobby.status = 'playing';
       lobby.turnIndex = randInt(0, 1);
 
+      const firstPlayer = lobby.players[lobby.turnIndex];
       const serveContainer = buildShotsLobbyContainer(
         lobby,
-        '🍸 **โฮสต์ยกถาดค็อกเทลทั้ง 5 แก้วมาเสิร์ฟแล้ว!** *(ซ่อนป้ายยาพิษเรียบร้อย)*'
+        `🎲 **ผู้เล่นครบ 2 คนแล้ว!** ระบบได้สุ่มใส่ **ยาพิษ 3 จาก 5 แก้ว** เรียบร้อย!\n` +
+          `🍸 เชิญ **${firstPlayer.charName}** (<@${firstPlayer.userId}>) เลือกหยิบแก้วใบแรก!`
       );
       return interaction.update({ components: [serveContainer], flags: [MessageFlags.IsComponentsV2] });
     }
@@ -805,11 +720,11 @@ export async function handleGambleInteraction(interaction) {
 
     if (interaction.customId === 'gamble_shots_cancel') {
       const lobby = shotsLobbies.get(interaction.message.id);
-      if (!lobby || lobby.status === 'playing' || lobby.status === 'finished') {
+      if (!lobby || lobby.status !== 'waiting') {
         return interaction.reply({ content: '⚠️ ไม่สามารถยกเลิกวงเกมนี้ได้', flags: [MessageFlags.Ephemeral] });
       }
-      if (lobby.hostId !== userId) {
-        return interaction.reply({ content: '🚫 เฉพาะ **โฮสต์** เท่านั้นที่ยกเลิกวงได้', flags: [MessageFlags.Ephemeral] });
+      if (lobby.creatorId !== userId) {
+        return interaction.reply({ content: '🚫 เฉพาะคนเปิดวงเท่านั้นที่ยกเลิกวงได้', flags: [MessageFlags.Ephemeral] });
       }
 
       if (lobby.bet > 0) {
@@ -826,7 +741,7 @@ export async function handleGambleInteraction(interaction) {
 
       const cancelContainer = buildShotsLobbyContainer(
         lobby,
-        '❌ **โฮสต์ยกเลิกวงเกม Shots** — ระบบคืนเงินเดิมพันให้ผู้เล่นเรียบร้อยแล้ว'
+        '❌ **ยกเลิกวงเกม Shots** — ระบบคืนเงินเดิมพันเรียบร้อยแล้ว'
       );
       return interaction.update({ components: [cancelContainer], flags: [MessageFlags.IsComponentsV2] });
     }
