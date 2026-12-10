@@ -13,7 +13,7 @@ import {
 } from 'discord.js';
 import mongoose from 'mongoose';
 
-import setupCommand from './commands/setup.js';
+import setupCommand, { handleSetupInteraction } from './commands/setup.js';
 import charCommand, { handleCharInteraction, getActiveCharacter } from './commands/char.js';
 import profileCommand, { handleProfileInteraction } from './commands/profile.js';
 import walletCommand, { buildMoneyPanel } from './commands/wallet.js';
@@ -22,6 +22,10 @@ import shopCommand, { handleShopInteraction } from './commands/shop.js';
 import gambleCommand, { handleGambleInteraction } from './commands/gamble.js';
 import phoneCommand, { handlePhoneInteraction } from './commands/phone.js';
 import staffCommand, { handleStaffInteraction } from './commands/staff.js';
+import diceCommand, { handleDiceInteraction } from './commands/dice.js';
+import lotteryCommand, { handleLotteryInteraction } from './commands/lottery.js';
+import petCommand, { handlePetInteraction } from './commands/pet.js';
+import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } from './commands/payroll_tax.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
@@ -48,6 +52,10 @@ commands.set(shopCommand.data.name, shopCommand);
 commands.set(gambleCommand.data.name, gambleCommand);
 commands.set(phoneCommand.data.name, phoneCommand);
 commands.set(staffCommand.data.name, staffCommand);
+commands.set(diceCommand.data.name, diceCommand);
+commands.set(lotteryCommand.data.name, lotteryCommand);
+commands.set(petCommand.data.name, petCommand);
+commands.set(payrollCommand.data.name, payrollCommand);
 
 const selectedTargets = new Map();
 
@@ -69,6 +77,12 @@ client.once(Events.ClientReady, async (readyClient) => {
   } catch (error) {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
+
+  // รันตรวจสอบจ่ายเงินเดือนอัตโนมัติและหักภาษีธุรกิจวันที่ 30 ทันทีที่บอทออนไลน์ และเช็กซ้ำทุกๆ 1 ชั่วโมง
+  runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax auto-run error:', err));
+  setInterval(() => {
+    runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax interval error:', err));
+  }, 60 * 60 * 1000);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -76,6 +90,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isChatInputCommand()) {
       const command = commands.get(interaction.commandName);
       if (command) await command.execute(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('setup_')) {
+      await handleSetupInteraction(interaction);
       return;
     }
 
@@ -111,6 +130,26 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (interaction.customId?.startsWith('staff_')) {
       await handleStaffInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('dice_')) {
+      await handleDiceInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('lottery_')) {
+      await handleLotteryInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('pet_')) {
+      await handlePetInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('payroll_')) {
+      await handlePayrollInteraction(interaction);
       return;
     }
 

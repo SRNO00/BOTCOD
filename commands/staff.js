@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   SlashCommandBuilder,
   ContainerBuilder,
@@ -7,6 +8,8 @@ import {
   ActionRowBuilder,
   StringSelectMenuBuilder,
   UserSelectMenuBuilder,
+  ChannelSelectMenuBuilder,
+  ChannelType,
   ButtonBuilder,
   ButtonStyle,
   ModalBuilder,
@@ -19,9 +22,13 @@ import Character from '../models/Character.js';
 import CharacterWallet from '../models/CharacterWallet.js';
 import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
+import { CharacterPayroll } from '../models/PayrollAndTax.js';
 import { getActiveCharacter } from './char.js';
 import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 import { GAME_META, getGameConfig } from './gamble.js';
+import { getOrCreateCurrentDraw } from './lottery.js';
+import { PET_SPECIES, getPetPrice } from './pet.js';
+import { runAutomatedPayrollAndTax } from './payroll_tax.js';
 
 const ITEMS_PER_PAGE = 10;
 const staffState = new Map();
@@ -55,7 +62,8 @@ export async function buildStaffPanel(interaction) {
           const stockLabel = it.stock === -1 ? 'ไม่จำกัด' : `${it.stock} ชิ้น`;
           const status = it.inShop ? `🟢 ขาย (${stockLabel})` : '🔴 ปิด/หมด';
           const statTag = (it.hpBonus || it.mpBonus) ? ` [HP:${it.hpBonus || 0} MP:${it.mpBonus || 0}]` : '';
-          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\`${statTag}`;
+          const luxTag = it.isLuxury ? ' 💎[ฟุ่มเฟือย]' : '';
+          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\`${statTag}${luxTag}`;
         })
         .join('\n')
     : '*ยังไม่มีไอเท็มในระบบ กดปุ่ม **🆕 สร้างไอเท็มใหม่** เพื่อเริ่มต้น*';
@@ -67,7 +75,7 @@ export async function buildStaffPanel(interaction) {
     detailText =
       `\n\n📌 **ไอเท็มที่เลือก:** ${selectedItem.icon} **${selectedItem.name}** (${selectedItem.inShop ? `🟢 วางขายหน้าร้าน: ${stockDetail}` : '🔴 ซ่อนจากหน้าร้าน'})\n` +
       `> ${selectedItem.description}\n` +
-      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName} | โบนัสใช้แล้ว: HP \`${selectedItem.hpBonus || 0}\`, MP \`${selectedItem.mpBonus || 0}\``;
+      `> ราคาซื้อ: ${currencyIcon} \`${selectedItem.buyPrice.toLocaleString()}\` ${currencyName} | ราคาขายคืน: \`${selectedItem.sellPrice.toLocaleString()}\` ${currencyName} | โบนัสใช้แล้ว: HP \`${selectedItem.hpBonus || 0}\`, MP \`${selectedItem.mpBonus || 0}\` | สินค้าฟุ่มเฟือย: **${selectedItem.isLuxury ? 'ใช่ 💎' : 'ไม่'}**`;
   } else {
     state.selectedItemId = null;
   }
@@ -91,7 +99,7 @@ export async function buildStaffPanel(interaction) {
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (ดู/แก้/ลบตัวละคร, สเตตัส, หมายเหตุ, เงิน, เสกของ)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (โปรไฟล์, เงินเดือน/ธุรกิจ, เงิน, เสกของ, ลบตัวละคร)')
         .setMinValues(1)
         .setMaxValues(1)
     )
@@ -103,7 +111,7 @@ export async function buildStaffPanel(interaction) {
       new ActionRowBuilder().addComponents(
         new StringSelectMenuBuilder()
           .setCustomId('staff_select_item')
-          .setPlaceholder('2️⃣ เลือกไอเท็มในหน้านี้ (แก้ราคา / ตั้งเพิ่ม HP-MP / เปิดขาย / เสกของ)')
+          .setPlaceholder('2️⃣ เลือกไอเท็มในหน้านี้ (แก้ราคา / ตั้งเพิ่ม HP-MP / ตั้งฟุ่มเฟือย / เปิดขาย)')
           .addOptions(
             pageItems.map((it) => ({
               label: `${it.icon || '📦'} ${it.name} (ซื้อ: ${it.buyPrice} | ขาย: ${it.sellPrice})`.slice(0, 100),
@@ -179,7 +187,7 @@ export async function buildStaffPanel(interaction) {
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('staff_item_edit')
-        .setLabel('✏️ แก้ข้อมูล/ราคา')
+        .setLabel('✏️ แก้ราคา/ข้อมูล')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
@@ -188,19 +196,19 @@ export async function buildStaffPanel(interaction) {
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
-        .setCustomId('staff_item_toggle')
-        .setLabel(selectedItem?.inShop ? '🔴 ปิดวางขาย' : '🟢 เปิดขาย/สต็อก')
+        .setCustomId('staff_item_luxury')
+        .setLabel(selectedItem?.isLuxury ? '💎 ยกเลิกฟุ่มเฟือย' : '💎 ตั้งสินค้าฟุ่มเฟือย')
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
-        .setCustomId('staff_item_delete')
-        .setLabel('🗑️ ลบถาวร')
-        .setStyle(ButtonStyle.Danger)
+        .setCustomId('staff_item_toggle')
+        .setLabel(selectedItem?.inShop ? '🔴 ปิดขาย' : '🟢 เปิดขาย')
+        .setStyle(ButtonStyle.Secondary)
         .setDisabled(!selectedItem)
     )
   );
 
-  // 6. แถวจัดการเงินและเสก/ลบไอเท็มผู้เล่น
+  // 6. แถวจัดการเงิน, เสกไอเท็ม และตั้งค่าเงินเดือน/ภาษี
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -217,14 +225,17 @@ export async function buildStaffPanel(interaction) {
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
-        .setCustomId('staff_inv_remove')
-        .setLabel('✂️ ลบไอเท็มผู้เล่น')
+        .setCustomId('staff_payroll_char_menu')
+        .setLabel('💼 เงินเดือน/ธุรกิจตัวละคร')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('staff_tax_menu')
+        .setLabel('🏛️ ระบบภาษี & จ่ายอัตโนมัติ')
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(!selectedItem)
     )
   );
 
-  // 7. แถวดูบัญชีภาพรวมทั้งเซิร์ฟเวอร์
+  // 7. แถวดูบัญชีภาพรวม + ตั้งค่าระบบหวย & สัตว์เลี้ยง
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -232,13 +243,22 @@ export async function buildStaffPanel(interaction) {
         .setLabel('📜 ดูเงินทุกคน')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
-        .setCustomId('staff_inv_view_all')
-        .setLabel('🎒 ดูกระเป๋าทุกคน')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
         .setCustomId('staff_char_view_all')
         .setLabel('🎭 ดูตัวละครทุกคน')
-        .setStyle(ButtonStyle.Secondary)
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId('staff_item_delete')
+        .setLabel('🗑️ ลบไอเท็มถาวร')
+        .setStyle(ButtonStyle.Danger)
+        .setDisabled(!selectedItem),
+      new ButtonBuilder()
+        .setCustomId('staff_lottery_menu')
+        .setLabel('🎟️ ตั้งค่าระบบหวย')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('staff_pet_menu')
+        .setLabel('🐾 สัตว์เลี้ยง & ข้อความ')
+        .setStyle(ButtonStyle.Success)
     )
   );
 
@@ -270,7 +290,137 @@ export async function handleStaffInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
-  // ขั้นที่ 1 ของการลบ: สตาฟเลือกชื่อตัวละคร -> แสดงหน้าจอยืนยันชั้นที่ 2
+  // เลือกห้องส่งใบแจ้งรายการหักภาษี (Government Tax System)
+  if (interaction.isChannelSelectMenu() && interaction.customId === 'staff_tax_log_channel_select') {
+    const channelId = interaction.values[0];
+    await GuildConfig.findOneAndUpdate(
+      { guildId },
+      { $set: { 'taxAndPayrollSettings.taxLogChannelId': channelId } }
+    );
+    return interaction.update({
+      content: `✅ ตั้งค่าห้องส่ง **ใบแจ้งรายการหักภาษี (Government Tax System)** เป็น <#${channelId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+  }
+
+  // เลือกตัวละครของผู้เล่นเป้าหมายเพื่อตั้งค่าเงินเดือน / ชื่อธุรกิจ / ประเภทภาษี
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_payroll_select_char:')) {
+    const targetUserId = interaction.customId.replace('staff_payroll_select_char:', '');
+    const charId = interaction.values[0];
+
+    const char = await Character.findById(charId);
+    if (!char) {
+      return interaction.update({ content: '⚠️ ไม่พบตัวละครนี้', components: [] });
+    }
+
+    let payroll = await CharacterPayroll.findOne({ guildId, characterId: char._id });
+    if (!payroll) {
+      payroll = await CharacterPayroll.create({
+        guildId,
+        characterId: char._id,
+        userId: targetUserId,
+        accountType: 'personal',
+        businessOrOrgName: 'บุคคลธรรมดา',
+        businessTier: 'none',
+        monthlySalary: 0,
+      });
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`staff_modal:payroll_char:${char._id}:${targetUserId}`)
+      .setTitle(`💼 เงินเดือน/ธุรกิจ: ${char.name}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('org_name')
+            .setLabel('ชื่อธุรกิจ / หน่วยงาน / ยศบำนาญ')
+            .setStyle(TextInputStyle.Short)
+            .setValue(payroll.businessOrOrgName || 'บุคคลธรรมดา')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('account_type')
+            .setLabel('ประเภท: personal (บุคคล), business (ธุรกิจ), pension (บำนาญ)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(payroll.accountType || 'personal')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('business_tier')
+            .setLabel('ระดับธุรกิจ (ถ้าเป็นธุรกิจ): small, medium, large, none')
+            .setStyle(TextInputStyle.Short)
+            .setValue(payroll.businessTier || 'none')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('monthly_salary')
+            .setLabel(`เงินเดือน / เงินบำนาญต่อเดือน (${currencyName})`)
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(payroll.monthlySalary || 0))
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('monthly_profit')
+            .setLabel('กำไรสุทธิธุรกิจเดือนนี้ (ใช้คิดภาษีธุรกิจวันที่ 30)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(payroll.monthlyNetProfit || 0))
+            .setRequired(true)
+        )
+      );
+    return interaction.showModal(modal);
+  }
+
+  // เลือกสายพันธุ์สัตว์เลี้ยงเพื่อปรับราคา / เปิด-ปิดการขาย
+  if (interaction.isStringSelectMenu() && interaction.customId === 'staff_pet_species_select') {
+    const speciesKey = interaction.values[0];
+    const sp = PET_SPECIES.find((s) => s.key === speciesKey);
+    const currentPrice = getPetPrice(config, speciesKey);
+    const isDisabled = (config?.petSettings?.disabledSpecies || []).includes(speciesKey);
+
+    const modal = new ModalBuilder()
+      .setCustomId(`staff_modal:pet_species:${speciesKey}`)
+      .setTitle(`🐾 ตั้งค่า: ${sp.name}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('species_price')
+            .setLabel(`ราคาขาย ${sp.name} (${currencyName})`)
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(currentPrice))
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('species_enabled')
+            .setLabel('สถานะการขาย (พิมพ์ 1 = เปิดขาย, 0 = ปิดขาย)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(isDisabled ? '0' : '1')
+            .setRequired(true)
+        )
+      );
+    return interaction.showModal(modal);
+  }
+
+  // ลบข้อความคำพูดสัตว์เลี้ยงที่เลือก
+  if (interaction.isStringSelectMenu() && interaction.customId === 'staff_pet_del_msg_select') {
+    const idx = parseInt(interaction.values[0], 10);
+    const pool = [...(config?.petSettings?.dialoguePool || [])];
+    if (idx >= 0 && idx < pool.length) {
+      const removed = pool.splice(idx, 1)[0];
+      await GuildConfig.findOneAndUpdate({ guildId }, { $set: { 'petSettings.dialoguePool': pool } });
+      return interaction.update({
+        content: `🗑️ ลบข้อความสัตว์เลี้ยง: *"${removed}"* เรียบร้อยแล้ว!`,
+        components: [],
+      });
+    }
+    return interaction.update({ content: '⚠️ ไม่พบข้อความที่เลือก', components: [] });
+  }
+
+  // ขั้นที่ 1 ของการลบตัวละคร
   if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_select_delete_char:')) {
     const targetUserId = interaction.customId.replace('staff_select_delete_char:', '');
     const targetCharId = interaction.values[0];
@@ -343,7 +493,407 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // กดปุ่ม "🗑️ ลบตัวละครผู้เล่น" -> แสดงรายชื่อตัวละครให้เลือก
+    // ========================================================================
+    // ตั้งค่าเงินเดือน & ธุรกิจ แยกตามตัวละครของผู้เล่นเป้าหมาย
+    // ========================================================================
+    if (interaction.customId === 'staff_payroll_char_menu') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const chars = await Character.find({ guildId, userId: state.targetUserId, status: 'approved' });
+      if (!chars.length) {
+        return interaction.reply({ content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
+      }
+
+      const select = new StringSelectMenuBuilder()
+        .setCustomId(`staff_payroll_select_char:${state.targetUserId}`)
+        .setPlaceholder('เลือกตัวละครที่ต้องการตั้งค่าเงินเดือน / ชื่อธุรกิจ / ประเภทภาษี...')
+        .addOptions(
+          chars.slice(0, 25).map((c) => ({
+            label: `${c.isActive ? '🟢' : '⚪'} ${c.name}`,
+            description: `กดเพื่อตั้งชื่อธุรกิจ เงินเดือน และประเภทการเสียภาษีของ ${c.name}`.slice(0, 100),
+            value: c._id.toString(),
+          }))
+        );
+
+      return interaction.reply({
+        content: `💼 **เลือกตัวละครของ <@${state.targetUserId}> เพื่อตั้งค่าเงินเดือนและธุรกิจ:**`,
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // ========================================================================
+    // เมนูตั้งค่าระบบภาษี & สั่งจ่ายอัตโนมัติ
+    // ========================================================================
+    if (interaction.customId === 'staff_tax_menu') {
+      const taxCfg = config?.taxAndPayrollSettings || {};
+      const taxEnabled = taxCfg.taxEnabled !== false;
+      const payrollDay = taxCfg.payrollDay || 25;
+      const luxuryRate = taxCfg.luxuryTaxRate ?? 10;
+      const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
+      const treasury = taxCfg.treasuryBalance || 0;
+      const logChannelText = taxCfg.taxLogChannelId ? `<#${taxCfg.taxLogChannelId}>` : '*ยังไม่ได้กำหนด*';
+
+      const row1 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_tax_toggle_enable')
+          .setLabel(taxEnabled ? '🔴 ปิดระบบเก็บภาษีทั้งเซิร์ฟ' : '🟢 เปิดระบบเก็บภาษีทั้งเซิร์ฟ')
+          .setStyle(taxEnabled ? ButtonStyle.Danger : ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_tax_edit_rates')
+          .setLabel('⚙️ ปรับวันจ่ายเงินเดือน & % ภาษี')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_tax_set_channel')
+          .setLabel('📢 เลือกห้องส่งใบแจ้งภาษี')
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      const row2 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_tax_run_payroll_now')
+          .setLabel('💸 รันจ่ายเงินเดือน + หักภาษีทันที')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_tax_run_biz_now')
+          .setLabel('🏢 รันหักภาษีธุรกิจทันที')
+          .setStyle(ButtonStyle.Primary)
+      );
+
+      return interaction.reply({
+        content:
+          `### 🏛️ Government Tax System & ระบบเงินเดือนอัตโนมัติ\n` +
+          `• **สถานะการเก็บภาษีในเซิร์ฟเวอร์:** ${taxEnabled ? '🟢 **เปิดใช้งาน**' : '🔴 **ปิดใช้งาน**'}\n` +
+          `• **คลังรัฐบาล (ยอดภาษีสะสม):** ${currencyIcon} **\`${treasury.toLocaleString()}\`** ${currencyName}\n` +
+          `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** *(หักภาษีเงินได้บุคคลธรรมดาอัตโนมัติ)*\n` +
+          `• **ภาษีธุรกิจ (ทุกวันที่ 30):** ขนาดเล็ก \`${biz.small}%\` | ขนาดกลาง \`${biz.medium}%\` | ขนาดใหญ่ \`${biz.large}%\`\n` +
+          `• **ภาษีสินค้าฟุ่มเฟือย (ตอนซื้อ):** \`${luxuryRate}%\`\n` +
+          `• **ห้องส่งใบแจ้งหักภาษี:** ${logChannelText}`,
+        components: [row1, row2],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_tax_toggle_enable') {
+      const current = config?.taxAndPayrollSettings?.taxEnabled !== false;
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $set: { 'taxAndPayrollSettings.taxEnabled': !current } }
+      );
+      return interaction.update({
+        content: !current
+          ? '🟢 **เปิดใช้งานระบบจัดเก็บภาษีอัตโนมัติ** สำหรับเซิร์ฟเวอร์นี้เรียบร้อยแล้ว!'
+          : '🔴 **ปิดใช้งานระบบจัดเก็บภาษี** สำหรับเซิร์ฟเวอร์นี้เรียบร้อยแล้ว (จะไม่หักภาษีใดๆ จนกว่าจะเปิดใหม่)',
+        components: [],
+      });
+    }
+
+    if (interaction.customId === 'staff_tax_edit_rates') {
+      const taxCfg = config?.taxAndPayrollSettings || {};
+      const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
+
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:tax_cfg:rates')
+        .setTitle('⚙️ ตั้งค่าวันจ่ายเงินเดือนและอัตราภาษี')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('payroll_day')
+              .setLabel('วันที่จ่ายเงินเดือนของทุกเดือน (1 - 28)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(taxCfg.payrollDay || 25))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('luxury_rate')
+              .setLabel('อัตราภาษีสินค้าฟุ่มเฟือย % (หักตอนซื้อ)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(taxCfg.luxuryTaxRate ?? 10))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('biz_small')
+              .setLabel('ภาษีธุรกิจขนาดเล็ก % (หักวันที่ 30)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(biz.small ?? 3))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('biz_medium')
+              .setLabel('ภาษีธุรกิจขนาดกลาง % (หักวันที่ 30)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(biz.medium ?? 5))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('biz_large')
+              .setLabel('ภาษีธุรกิจขนาดใหญ่ % (หักวันที่ 30)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(biz.large ?? 8))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_tax_set_channel') {
+      const select = new ChannelSelectMenuBuilder()
+        .setCustomId('staff_tax_log_channel_select')
+        .setPlaceholder('เลือกห้องแชทสำหรับส่งใบแจ้งรายการหักภาษี...')
+        .setChannelTypes(ChannelType.GuildText)
+        .setMinValues(1)
+        .setMaxValues(1);
+
+      return interaction.reply({
+        content: '📢 เลือกห้องแชทสำหรับส่งใบแจ้งรายการหักภาษี (Government Tax System):',
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_tax_run_payroll_now') {
+      const res = await runAutomatedPayrollAndTax(interaction.client, guildId, 'payroll');
+      return interaction.reply({
+        content: `💸 รันจ่ายเงินเดือนและหักภาษีเงินได้เรียบร้อยแล้ว! (โอนเงินเดือนสำเร็จจำนวน **${res.paidCount}** ตัวละคร)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_tax_run_biz_now') {
+      const res = await runAutomatedPayrollAndTax(interaction.client, guildId, 'business_tax');
+      return interaction.reply({
+        content: `🏢 รันจัดเก็บภาษีธุรกิจประจำเดือนเรียบร้อยแล้ว! (หักภาษีธุรกิจสำเร็จจำนวน **${res.businessTaxCount}** ตัวละคร)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // สลับสถานะสินค้าฟุ่มเฟือยของไอเท็มที่เลือก
+    if (interaction.customId === 'staff_item_luxury') {
+      if (!state.selectedItemId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const item = await ShopItem.findById(state.selectedItemId);
+      if (!item) return interaction.reply({ content: '❌ ไม่พบไอเท็มนี้', flags: [MessageFlags.Ephemeral] });
+
+      item.isLuxury = !item.isLuxury;
+      await item.save();
+
+      const container = await buildStaffPanel(interaction);
+      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    }
+
+    // ========================================================================
+    // เมนูตั้งค่าระบบหวย (/สตาฟ -> 🎟️ ตั้งค่าระบบหวย)
+    // ========================================================================
+    if (interaction.customId === 'staff_lottery_menu') {
+      const ticketPrice = config?.lotterySettings?.ticketPrice ?? 50;
+      const prizeAmount = config?.lotterySettings?.prizeAmount ?? 2000;
+      const draw = await getOrCreateCurrentDraw(guildId);
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_lottery_edit_cfg')
+          .setLabel('✏️ ตั้งราคาใบหวย & เงินรางวัล')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_lottery_force_draw')
+          .setLabel('🎲 ออกรางวัลงวดนี้ทันที')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      return interaction.reply({
+        content:
+          `### 🎟️ ตั้งค่าระบบหวย\n` +
+          `• **งวดปัจจุบัน:** ${draw.drawLabel} *(ออกอัตโนมัติทุกวันที่ 1 และ 16 เวลา 16:00 น.)*\n` +
+          `• **ราคาซื้อใบละ:** ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName}\n` +
+          `• **เงินรางวัลเมื่อถูกหวย:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}`,
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_lottery_edit_cfg') {
+      const ticketPrice = config?.lotterySettings?.ticketPrice ?? 50;
+      const prizeAmount = config?.lotterySettings?.prizeAmount ?? 2000;
+
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:lottery:cfg')
+        .setTitle('🎟️ ตั้งค่าราคาใบหวย & เงินรางวัล')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('ticket_price')
+              .setLabel(`ราคาซื้อใบลอตเตอรี่ต่อใบ (${currencyName})`)
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(ticketPrice))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('prize_amount')
+              .setLabel(`จำนวนเงินรางวัลเมื่อถูกหวย (${currencyName})`)
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(prizeAmount))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_lottery_force_draw') {
+      const draw = await getOrCreateCurrentDraw(guildId);
+      const winNum = String(crypto.randomInt(0, 100)).padStart(2, '0');
+      draw.winningNumber = winNum;
+      draw.drawnAt = new Date();
+      await draw.save();
+
+      return interaction.reply({
+        content: `🎉 สตาฟ (<@${userId}>) สั่งออกรางวัล **${draw.drawLabel}** เรียบร้อยแล้ว! เลขรางวัลที่ออกคือ **\`${winNum}\`** *(ผู้เล่นสามารถกดขึ้นเงินรางวัลได้ที่คำสั่ง \`/หวย\`)*`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // ========================================================================
+    // เมนูตั้งค่าระบบสัตว์เลี้ยง & คลังข้อความ
+    // ========================================================================
+    if (interaction.customId === 'staff_pet_menu') {
+      const defaultPrice = config?.petSettings?.defaultPrice ?? 500;
+      const happyChance = config?.petSettings?.happyChance ?? 40;
+      const pool = config?.petSettings?.dialoguePool || [];
+
+      const previewDialogues = pool.length
+        ? pool.map((txt, i) => `**${i + 1}.** "${txt}"`).join('\n')
+        : '*ยังไม่มีข้อความในคลัง*';
+
+      const rowButtons = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_pet_edit_general')
+          .setLabel('⚙️ ตั้งราคากลาง & เรทใบ้เลข')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_pet_add_msg')
+          .setLabel('➕ สร้างข้อความสัตว์เลี้ยง')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_pet_del_msg_menu')
+          .setLabel('🗑️ ลบข้อความ')
+          .setStyle(ButtonStyle.Danger)
+          .setDisabled(pool.length === 0)
+      );
+
+      const selectPart1 = new StringSelectMenuBuilder()
+        .setCustomId('staff_pet_species_select')
+        .setPlaceholder('ปรับราคา / เปิด-ปิดการขายสัตว์เลี้ยง (ชุดที่ 1: แมว - ปู)...')
+        .addOptions(
+          PET_SPECIES.slice(0, 15).map((s) => ({
+            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`,
+            description: (config?.petSettings?.disabledSpecies || []).includes(s.key) ? '🔴 ปิดขายอยู่' : '🟢 เปิดขายอยู่',
+            value: s.key,
+          }))
+        );
+
+      const selectPart2 = new StringSelectMenuBuilder()
+        .setCustomId('staff_pet_species_select')
+        .setPlaceholder('ปรับราคา / เปิด-ปิดการขายสัตว์เลี้ยง (ชุดที่ 2: เต่า - อัลปากา)...')
+        .addOptions(
+          PET_SPECIES.slice(15).map((s) => ({
+            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`,
+            description: (config?.petSettings?.disabledSpecies || []).includes(s.key) ? '🔴 ปิดขายอยู่' : '🟢 เปิดขายอยู่',
+            value: s.key,
+          }))
+        );
+
+      return interaction.reply({
+        content:
+          `### 🐾 ตั้งค่าระบบสัตว์เลี้ยง & คลังข้อความ\n` +
+          `• **ราคาสัตว์เลี้ยงเริ่มต้น:** ${currencyIcon} \`${defaultPrice.toLocaleString()}\` ${currencyName}\n` +
+          `• **โอกาสลูบหัวแล้วพอใจ (ใบ้เลขเข้าใบหวย):** \`${happyChance}%\` *(อีก \`${100 - happyChance}%\` จะสุ่มพูดข้อความด้านล่าง)*\n\n` +
+          `💬 **คลังข้อความที่สัตว์เลี้ยงสุ่มพูด (${pool.length} ข้อความ):**\n${previewDialogues}`,
+        components: [
+          rowButtons,
+          new ActionRowBuilder().addComponents(selectPart1),
+          new ActionRowBuilder().addComponents(selectPart2),
+        ],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_pet_edit_general') {
+      const defaultPrice = config?.petSettings?.defaultPrice ?? 500;
+      const happyChance = config?.petSettings?.happyChance ?? 40;
+
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:pet_general:cfg')
+        .setTitle('⚙️ ตั้งค่าระบบสัตว์เลี้ยง')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('default_price')
+              .setLabel(`ราคาขายสัตว์เลี้ยงเริ่มต้น (${currencyName})`)
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(defaultPrice))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('happy_chance')
+              .setLabel('โอกาส % ที่ลูบหัวแล้วพอใจและใบ้เลข (0 - 100)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(happyChance))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_pet_add_msg') {
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:pet_msg:add')
+        .setTitle('➕ สร้างข้อความคำพูดสัตว์เลี้ยง')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('speech_text')
+              .setLabel('ข้อความที่จะสุ่มแสดงเมื่อสัตว์เลี้ยงเฉยๆ/ไม่ใบ้เลข')
+              .setStyle(TextInputStyle.Paragraph)
+              .setPlaceholder('เช่น หันมามองตาแป๋วแล้วเดินไปนอนขดตัวในตะกร้า...')
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_pet_del_msg_menu') {
+      const pool = config?.petSettings?.dialoguePool || [];
+      if (!pool.length) {
+        return interaction.reply({ content: '⚠️ ไม่มีข้อความให้ลบครับ', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const select = new StringSelectMenuBuilder()
+        .setCustomId('staff_pet_del_msg_select')
+        .setPlaceholder('เลือกข้อความที่ต้องการลบออกจากคลัง...')
+        .addOptions(
+          pool.slice(0, 25).map((txt, idx) => ({
+            label: `#${idx + 1}: ${txt}`.slice(0, 100),
+            value: String(idx),
+          }))
+        );
+
+      return interaction.reply({
+        content: '🗑️ เลือกข้อความคำพูดสัตว์เลี้ยงที่ต้องการลบ:',
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // ========================================================================
+    // ปุ่มลบตัวละครผู้เล่น (ยืนยัน 2 ชั้น)
+    // ========================================================================
     if (interaction.customId === 'staff_btn_delete_char') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -375,7 +925,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // ขั้นที่ 2: กดปุ่ม "⚠️ ยืนยันการลบทิ้งถาวร"
     if (interaction.customId.startsWith('staff_confirm_delete_char:')) {
       const [, targetUserId, targetCharId] = interaction.customId.split(':');
 
@@ -391,9 +940,8 @@ export async function handleStaffInteraction(interaction) {
 
       await CharacterWallet.deleteOne({ characterId: char._id, guildId });
       await PlayerInventory.deleteOne({ characterId: char._id, guildId });
+      await CharacterPayroll.deleteOne({ characterId: char._id, guildId });
       await Character.findByIdAndDelete(char._id);
-
-      // ตั้งตัวละครอื่นที่อนุมัติแล้วของผู้เล่นให้เป็นตัวหลักแทน (ถ้ามีเหลือ)
       await getActiveCharacter(guildId, targetUserId);
 
       return interaction.update({
@@ -402,7 +950,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // กดปุ่ม "❌ ยกเลิก" การลบตัวละคร
     if (interaction.customId === 'staff_cancel_delete_char') {
       return interaction.update({
         content: '❎ ยกเลิกการลบตัวละครเรียบร้อยแล้ว (ข้อมูลตัวละครยังคงอยู่ตามปกติ)',
@@ -410,7 +957,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // เปิดหน้าต่างเลือกเกมพนันเพื่อปรับเรทและขั้นต่ำ
     if (interaction.customId === 'staff_gamble_menu') {
       const lines = Object.entries(GAME_META).map(([key, info]) => {
         const g = getGameConfig(config, key);
@@ -429,7 +975,7 @@ export async function handleStaffInteraction(interaction) {
         );
 
       return interaction.reply({
-        content: `🎲 **ตั้งค่าอัตราจ่ายและเงินขั้นต่ำเกมพนันทั้ง 6 เกม**\n${lines.join('\n')}`,
+        content: `🎲 **ตั้งค่าอัตราจ่ายและเงินขั้นต่ำเกมพนันทั้งหมด**\n${lines.join('\n')}`,
         components: [new ActionRowBuilder().addComponents(select)],
         flags: [MessageFlags.Ephemeral],
       });
@@ -835,7 +1381,7 @@ export async function handleStaffInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    if (['staff_inv_give', 'staff_inv_remove'].includes(interaction.customId)) {
+    if (interaction.customId === 'staff_inv_give') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
       }
@@ -843,10 +1389,9 @@ export async function handleStaffInteraction(interaction) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ก่อน', flags: [MessageFlags.Ephemeral] });
       }
 
-      const mode = interaction.customId === 'staff_inv_give' ? 'give' : 'remove';
       const modal = new ModalBuilder()
-        .setCustomId(`staff_modal:inv:${mode}:${state.targetUserId}:${state.selectedItemId}`)
-        .setTitle(mode === 'give' ? '🎁 ระบุจำนวนชิ้นที่จะเสก' : '✂️ ระบุจำนวนชิ้นที่จะลบ')
+        .setCustomId(`staff_modal:inv:give:${state.targetUserId}:${state.selectedItemId}`)
+        .setTitle('🎁 ระบุจำนวนชิ้นที่จะเสก')
         .addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
@@ -858,29 +1403,6 @@ export async function handleStaffInteraction(interaction) {
           )
         );
       return interaction.showModal(modal);
-    }
-
-    if (interaction.customId === 'staff_inv_view_all') {
-      const allInvs = await PlayerInventory.find({ guildId })
-        .populate('items.itemId')
-        .populate('characterId');
-
-      const lines = [];
-      for (const inv of allInvs) {
-        if (!inv.characterId) continue;
-        const valid = inv.items.filter((e) => e.itemId && e.quantity > 0);
-        if (valid.length > 0) {
-          const summary = valid.map((e) => `${e.itemId.icon}${e.itemId.name}×${e.quantity}`).join(', ');
-          lines.push(`• **${inv.characterId.name}** (<@${inv.userId}>): ${summary}`);
-        }
-      }
-
-      return interaction.reply({
-        content: lines.length
-          ? `🎒 **รายการไอเท็มในกระเป๋าทุกตัวละคร (${lines.length} ตัว)**\n${lines.join('\n')}`
-          : 'ยังไม่มีตัวละครใดมีไอเท็มในกระเป๋า',
-        flags: [MessageFlags.Ephemeral],
-      });
     }
 
     if (interaction.customId === 'staff_char_view_all') {
@@ -902,6 +1424,175 @@ export async function handleStaffInteraction(interaction) {
   // รับค่าจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
+
+    // บันทึกการตั้งค่าเงินเดือน / ธุรกิจของตัวละคร
+    if (category === 'payroll_char') {
+      const charId = mode;
+      const targetUserId = param1;
+      const orgName = interaction.fields.getTextInputValue('org_name').trim() || 'บุคคลธรรมดา';
+      const rawType = interaction.fields.getTextInputValue('account_type').trim().toLowerCase();
+      const rawTier = interaction.fields.getTextInputValue('business_tier').trim().toLowerCase();
+      const monthlySalary = Math.max(0, parseInt(interaction.fields.getTextInputValue('monthly_salary'), 10) || 0);
+      const monthlyNetProfit = Math.max(0, parseInt(interaction.fields.getTextInputValue('monthly_profit'), 10) || 0);
+
+      const accountType = ['personal', 'business', 'pension'].includes(rawType) ? rawType : 'personal';
+      const businessTier = ['small', 'medium', 'large', 'none'].includes(rawTier) ? rawTier : 'none';
+
+      const char = await Character.findById(charId);
+      await CharacterPayroll.findOneAndUpdate(
+        { guildId, characterId: charId },
+        {
+          $set: {
+            userId: targetUserId,
+            businessOrOrgName: orgName,
+            accountType,
+            businessTier,
+            monthlySalary,
+            monthlyNetProfit,
+          },
+        },
+        { upsert: true, new: true }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตข้อมูลเงินเดือน & ธุรกิจของ **${char?.name}** (<@${targetUserId}>) เรียบร้อยแล้ว!\n` +
+          `• **ชื่อธุรกิจ/หน่วยงาน:** ${orgName}\n` +
+          `• **ประเภท:** \`${accountType}\` | **ระดับธุรกิจ:** \`${businessTier}\`\n` +
+          `• **เงินเดือน/บำนาญต่อเดือน:** ${currencyIcon} \`${monthlySalary.toLocaleString()}\` ${currencyName}\n` +
+          `• **กำไรสุทธิสะสมรอบเดือนนี้:** ${currencyIcon} \`${monthlyNetProfit.toLocaleString()}\` ${currencyName}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // บันทึกอัตราภาษีและวันจ่ายเงินเดือน
+    if (category === 'tax_cfg') {
+      const payrollDay = Math.min(28, Math.max(1, parseInt(interaction.fields.getTextInputValue('payroll_day'), 10) || 25));
+      const luxuryTaxRate = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('luxury_rate')) || 0));
+      const bizSmall = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('biz_small')) || 0));
+      const bizMedium = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('biz_medium')) || 0));
+      const bizLarge = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('biz_large')) || 0));
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            'taxAndPayrollSettings.payrollDay': payrollDay,
+            'taxAndPayrollSettings.luxuryTaxRate': luxuryTaxRate,
+            'taxAndPayrollSettings.businessTaxRates': {
+              small: bizSmall,
+              medium: bizMedium,
+              large: bizLarge,
+            },
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตการตั้งค่าระบบภาษีและวันจ่ายเงินเดือนเรียบร้อยแล้ว!\n` +
+          `• **วันจ่ายเงินเดือน:** ทุกวันที่ \`${payrollDay}\` ของเดือน\n` +
+          `• **ภาษีสินค้าฟุ่มเฟือย:** \`${luxuryTaxRate}%\`\n` +
+          `• **ภาษีธุรกิจ (วันที่ 30):** ขนาดเล็ก \`${bizSmall}%\` | ขนาดกลาง \`${bizMedium}%\` | ขนาดใหญ่ \`${bizLarge}%\``,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // บันทึกการตั้งค่าระบบหวย
+    if (category === 'lottery') {
+      const ticketPrice = Math.max(1, parseInt(interaction.fields.getTextInputValue('ticket_price'), 10) || 50);
+      const prizeAmount = Math.max(1, parseInt(interaction.fields.getTextInputValue('prize_amount'), 10) || 2000);
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            'lotterySettings.ticketPrice': ticketPrice,
+            'lotterySettings.prizeAmount': prizeAmount,
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตการตั้งค่าระบบหวยเรียบร้อยแล้ว!\n` +
+          `• ราคาซื้อใบลอตเตอรี่ต่อใบ: ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName}\n` +
+          `• เงินรางวัลเมื่อถูกหวย: ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // บันทึกการตั้งค่าสัตว์เลี้ยงทั่วไป
+    if (category === 'pet_general') {
+      const defaultPrice = Math.max(0, parseInt(interaction.fields.getTextInputValue('default_price'), 10) || 500);
+      const happyChance = Math.min(100, Math.max(0, parseInt(interaction.fields.getTextInputValue('happy_chance'), 10) || 40));
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            'petSettings.defaultPrice': defaultPrice,
+            'petSettings.happyChance': happyChance,
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตการตั้งค่าระบบสัตว์เลี้ยงเรียบร้อยแล้ว!\n` +
+          `• ราคาขายสัตว์เลี้ยงเริ่มต้น: ${currencyIcon} \`${defaultPrice.toLocaleString()}\` ${currencyName}\n` +
+          `• โอกาสลูบหัวแล้วพอใจ (ใบ้เลข): \`${happyChance}%\``,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // บันทึกราคา/สถานะเปิดขายรายสายพันธุ์สัตว์เลี้ยง
+    if (category === 'pet_species') {
+      const speciesKey = mode;
+      const sp = PET_SPECIES.find((s) => s.key === speciesKey);
+      const price = Math.max(0, parseInt(interaction.fields.getTextInputValue('species_price'), 10) || 0);
+      const enabled = interaction.fields.getTextInputValue('species_enabled').trim() !== '0';
+
+      const disabledList = new Set(config?.petSettings?.disabledSpecies || []);
+      if (enabled) disabledList.delete(speciesKey);
+      else disabledList.add(speciesKey);
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            [`petSettings.customPrices.${speciesKey}`]: price,
+            'petSettings.disabledSpecies': Array.from(disabledList),
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตข้อมูล **${sp.icon} ${sp.name}** เรียบร้อยแล้ว!\n` +
+          `• ราคาขาย: ${currencyIcon} \`${price.toLocaleString()}\` ${currencyName}\n` +
+          `• สถานะ: ${enabled ? '🟢 เปิดวางขาย' : '🔴 ปิดวางขาย'}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // เพิ่มข้อความคำพูดสัตว์เลี้ยงลงคลัง
+    if (category === 'pet_msg' && mode === 'add') {
+      const speech = interaction.fields.getTextInputValue('speech_text').trim();
+      if (!speech) {
+        return interaction.reply({ content: '❌ กรุณากรอกข้อความ', flags: [MessageFlags.Ephemeral] });
+      }
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $push: { 'petSettings.dialoguePool': speech } }
+      );
+
+      return interaction.reply({
+        content: `✅ เพิ่มข้อความคำพูดสัตว์เลี้ยงลงในคลังสุ่มเรียบร้อยแล้ว:\n> *"${speech}"*`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
 
     // บันทึกการตั้งค่าเกมพนัน
     if (category === 'gamble') {
@@ -1181,22 +1872,6 @@ export async function handleStaffInteraction(interaction) {
           flags: [MessageFlags.Ephemeral],
         });
       }
-
-      if (mode === 'remove') {
-        if (existingIdx < 0) {
-          return interaction.reply({ content: `⚠️ ตัวละคร **${targetChar.name}** ไม่มีไอเท็มนี้ในกระเป๋า`, flags: [MessageFlags.Ephemeral] });
-        }
-        targetInv.items[existingIdx].quantity -= qty;
-        if (targetInv.items[existingIdx].quantity <= 0) {
-          targetInv.items.splice(existingIdx, 1);
-        }
-        await targetInv.save();
-
-        return interaction.reply({
-          content: `✂️ ลบ ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น ออกจากกระเป๋าของ **${targetChar.name}** เรียบร้อยแล้ว`,
-          flags: [MessageFlags.Ephemeral],
-        });
-      }
     }
   }
 }
@@ -1204,7 +1879,7 @@ export async function handleStaffInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('สตาฟ')
-    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, ร้านค้า, เกมพนัน)'),
+    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, เงินเดือน, ภาษี, หวย, สัตว์เลี้ยง)'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
