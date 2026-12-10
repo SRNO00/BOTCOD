@@ -41,7 +41,7 @@ function getState(userId) {
 }
 
 // ============================================================================
-// ตัวสร้างหน้าต่าง "ดูเงินทุกคน" และ "ดูตัวละครทุกคน" (แบ่งหน้า + เลือกดูรายคน)
+// ตัวสร้างหน้าต่าง "ดูเงินทุกคน", "ดูตัวละครทุกคน" และ "ดูกระเป๋าทุกคน"
 // ============================================================================
 async function buildAllViewPanel(guildId, mode, page = 0, filterUserId = null, config = null) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
@@ -122,6 +122,96 @@ async function buildAllViewPanel(guildId, mode, page = 0, filterUserId = null, c
       navButtons.push(
         new ButtonBuilder()
           .setCustomId('staff_view_page:money:0:all')
+          .setLabel('🔄 ดูทุกคนทั้งหมด')
+          .setStyle(ButtonStyle.Primary)
+      );
+    }
+
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(navButtons));
+    return container;
+  }
+
+  if (mode === 'inv') {
+    const query = { guildId };
+    if (filterUserId) query.userId = filterUserId;
+
+    const allInvs = await PlayerInventory.find(query)
+      .populate('characterId')
+      .populate('items.itemId');
+
+    const valid = allInvs
+      .filter((inv) => inv.characterId)
+      .sort((a, b) => {
+        if (a.userId !== b.userId) return a.userId.localeCompare(b.userId);
+        return (b.characterId.isActive ? 1 : 0) - (a.characterId.isActive ? 1 : 0);
+      });
+
+    const totalPages = Math.max(1, Math.ceil(valid.length / VIEW_PER_PAGE));
+    const safePage = Math.min(Math.max(0, page), totalPages - 1);
+    const startIdx = safePage * VIEW_PER_PAGE;
+    const pageItems = valid.slice(startIdx, startIdx + VIEW_PER_PAGE);
+
+    const headerTitle = filterUserId
+      ? `### 🎒 กระเป๋าไอเท็มของ <@${filterUserId}> (มีทั้งหมด ${valid.length} ตัวละคร)`
+      : `### 🎒 กระเป๋าไอเท็มทุกตัวละครในเซิร์ฟเวอร์ (ทั้งหมด ${valid.length} ตัว)`;
+
+    const listText = pageItems.length
+      ? pageItems
+          .map((inv, idx) => {
+            const activeBadge = inv.characterId.isActive ? '🟢' : '⚪';
+            const ownedItems = (inv.items || []).filter((e) => e.itemId && e.quantity > 0);
+            const itemsSummary = ownedItems.length
+              ? ownedItems
+                  .map((e) => `${e.itemId.icon || '📦'} ${e.itemId.name} \`x${e.quantity}\``)
+                  .join(', ')
+              : '*กระเป๋าว่างเปล่า*';
+            return `**${startIdx + idx + 1}.** ${activeBadge} **${inv.characterId.name}** (<@${inv.userId}>)\n> ${itemsSummary}`;
+          })
+          .join('\n')
+      : filterUserId
+        ? `*ไม่พบข้อมูลกระเป๋าไอเท็มของ <@${filterUserId}>*`
+        : '*ยังไม่มีข้อมูลกระเป๋าไอเท็มในเซิร์ฟเวอร์นี้*';
+
+    const container = new ContainerBuilder()
+      .setAccentColor(0x0ea5e9)
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `${headerTitle}\n` +
+            `📄 หน้า **${safePage + 1}/${totalPages}**\n\n` +
+            `${listText}`
+        )
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
+      );
+
+    container.addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId(`staff_view_filter_user:inv`)
+          .setPlaceholder('🔍 เลือกผู้เล่นเพื่อดูไอเท็มในกระเป๋าทุกตัวละครของคนนั้น...')
+          .setMinValues(1)
+          .setMaxValues(1)
+      )
+    );
+
+    const navButtons = [
+      new ButtonBuilder()
+        .setCustomId(`staff_view_page:inv:${safePage - 1}:${filterUserId || 'all'}`)
+        .setLabel('◀️ ก่อนหน้า')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage <= 0),
+      new ButtonBuilder()
+        .setCustomId(`staff_view_page:inv:${safePage + 1}:${filterUserId || 'all'}`)
+        .setLabel('ถัดไป ▶️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage >= totalPages - 1),
+    ];
+
+    if (filterUserId) {
+      navButtons.push(
+        new ButtonBuilder()
+          .setCustomId('staff_view_page:inv:0:all')
           .setLabel('🔄 ดูทุกคนทั้งหมด')
           .setStyle(ButtonStyle.Primary)
       );
@@ -427,6 +517,10 @@ export async function buildStaffPanel(interaction) {
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
+        .setCustomId('staff_inv_view_all')
+        .setLabel('🎒 ดูกระเป๋าทุกคน')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
         .setCustomId('pet_staff_open')
         .setLabel('🗑️ ลบสัตว์เลี้ยงผู้เล่น')
         .setStyle(ButtonStyle.Danger)
@@ -455,7 +549,7 @@ export async function handleStaffInteraction(interaction) {
     return interaction.deferUpdate();
   }
 
-  // เลือกผู้เล่นเพื่อกรองดูเงิน / ตัวละครรายบุคคล
+  // เลือกผู้เล่นเพื่อกรองดูเงิน / ตัวละคร / กระเป๋า รายบุคคล
   if (interaction.isUserSelectMenu() && interaction.customId.startsWith('staff_view_filter_user:')) {
     const mode = interaction.customId.split(':')[1];
     const pickedUserId = interaction.values[0];
@@ -694,7 +788,7 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // ปุ่มเปลี่ยนหน้า / รีเซ็ตตัวกรอง ของหน้าต่าง "ดูเงินทุกคน" และ "ดูตัวละครทุกคน"
+    // ปุ่มเปลี่ยนหน้า / รีเซ็ตตัวกรอง ของหน้าต่าง "ดูเงินทุกคน", "ดูตัวละครทุกคน" และ "ดูกระเป๋าทุกคน"
     if (interaction.customId.startsWith('staff_view_page:')) {
       const [, mode, pageStr, filterRaw] = interaction.customId.split(':');
       const targetPage = parseInt(pageStr, 10) || 0;
@@ -1633,6 +1727,14 @@ export async function handleStaffInteraction(interaction) {
 
     if (interaction.customId === 'staff_char_view_all') {
       const container = await buildAllViewPanel(guildId, 'char', 0, null, config);
+      return interaction.reply({
+        components: [container],
+        flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_inv_view_all') {
+      const container = await buildAllViewPanel(guildId, 'inv', 0, null, config);
       return interaction.reply({
         components: [container],
         flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
