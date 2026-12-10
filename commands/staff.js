@@ -59,14 +59,14 @@ export async function buildStaffPanel(interaction) {
 
   const itemListText = pageItems.length
     ? pageItems
-        .map((it, i) => {
-          const stockLabel = it.stock === -1 ? 'ไม่จำกัด' : `${it.stock} ชิ้น`;
-          const status = it.inShop ? `🟢 ขาย (${stockLabel})` : '🔴 ปิด/หมด';
-          const statTag = (it.hpBonus || it.mpBonus) ? ` [HP:${it.hpBonus || 0} MP:${it.mpBonus || 0}]` : '';
-          const luxTag = it.isLuxury ? ' 💎[ฟุ่มเฟือย]' : '';
-          return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\`${statTag}${luxTag}`;
-        })
-        .join('\n')
+      .map((it, i) => {
+        const stockLabel = it.stock === -1 ? 'ไม่จำกัด' : `${it.stock} ชิ้น`;
+        const status = it.inShop ? `🟢 ขาย (${stockLabel})` : '🔴 ปิด/หมด';
+        const statTag = (it.hpBonus || it.mpBonus) ? ` [HP:${it.hpBonus || 0} MP:${it.mpBonus || 0}]` : '';
+        const luxTag = it.isLuxury ? ' 💎[ฟุ่มเฟือย]' : '';
+        return `**${startIdx + i + 1}.** ${it.icon} **${it.name}** [${status}] — ซื้อ: \`${it.buyPrice.toLocaleString()}\` | ขาย: \`${it.sellPrice.toLocaleString()}\`${statTag}${luxTag}`;
+      })
+      .join('\n')
     : '*ยังไม่มีไอเท็มในระบบ กดปุ่ม **🆕 สร้างไอเท็มใหม่** เพื่อเริ่มต้น*';
 
   const selectedItem = items.find((it) => it._id.toString() === state.selectedItemId);
@@ -86,9 +86,9 @@ export async function buildStaffPanel(interaction) {
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
         `### 🛠️ แผงควบคุมสตาฟ (รวมทุกคำสั่ง)\n` +
-          `${clockText}\n\n` +
-          `📦 รายการไอเท็มทั้งหมด (หน้า ${state.page + 1}/${totalPages} | ทั้งหมด ${items.length} ชิ้น)\n` +
-          `${itemListText}${detailText}`
+        `${clockText}\n\n` +
+        `📦 รายการไอเท็มทั้งหมด (หน้า ${state.page + 1}/${totalPages} | ทั้งหมด ${items.length} ชิ้น)\n` +
+        `${itemListText}${detailText}`
       )
     )
     .addSeparatorComponents(
@@ -227,6 +227,7 @@ export async function buildStaffPanel(interaction) {
         .setCustomId('staff_tax_menu')
         .setLabel('🏛️ ระบบภาษี & จ่ายอัตโนมัติ')
         .setStyle(ButtonStyle.Danger)
+
     )
   );
 
@@ -253,6 +254,15 @@ export async function buildStaffPanel(interaction) {
         .setCustomId('staff_pet_menu')
         .setLabel('🐾 สัตว์เลี้ยง & ข้อความ')
         .setStyle(ButtonStyle.Success)
+
+    )
+  );
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('pet_staff_open')
+        .setLabel('🗑️ ลบสัตว์เลี้ยงผู้เล่น')
+        .setStyle(ButtonStyle.Danger)
     )
   );
 
@@ -1209,11 +1219,11 @@ export async function handleStaffInteraction(interaction) {
       const valid = allWallets.filter((w) => w.characterId);
       const listText = valid.length
         ? valid
-            .map(
-              (w, idx) =>
-                `**${idx + 1}.** **${w.characterId.name}** (<@${w.userId}>) — ${currencyIcon} \`${w.balance.toLocaleString()}\` ${currencyName}`
-            )
-            .join('\n')
+          .map(
+            (w, idx) =>
+              `**${idx + 1}.** **${w.characterId.name}** (<@${w.userId}>) — ${currencyIcon} \`${w.balance.toLocaleString()}\` ${currencyName}`
+          )
+          .join('\n')
         : 'ยังไม่มีข้อมูลกระเป๋าเงินในเซิร์ฟเวอร์นี้';
 
       return interaction.reply({
