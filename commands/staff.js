@@ -27,16 +27,184 @@ import { CharacterPayroll } from '../models/PayrollAndTax.js';
 import { getActiveCharacter } from './char.js';
 import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 import { GAME_META, getGameConfig } from './gamble.js';
-import { getOrCreateCurrentDraw } from './lottery.js';
+import { getOrCreateCurrentDraw, announceLotteryResult } from './lottery.js';
 import { PET_SPECIES, getPetPrice } from './pet.js';
 import { runAutomatedPayrollAndTax } from './payroll_tax.js';
 
 const ITEMS_PER_PAGE = 10;
+const VIEW_PER_PAGE = 10;
 const staffState = new Map();
 
 function getState(userId) {
   if (!staffState.has(userId)) staffState.set(userId, { page: 0 });
   return staffState.get(userId);
+}
+
+// ============================================================================
+// ตัวสร้างหน้าต่าง "ดูเงินทุกคน" และ "ดูตัวละครทุกคน" (แบ่งหน้า + เลือกดูรายคน)
+// ============================================================================
+async function buildAllViewPanel(guildId, mode, page = 0, filterUserId = null, config = null) {
+  const currencyName = config?.currencyName || 'เหรียญทอง';
+  const currencyIcon = config?.currencyIcon || '🪙';
+
+  if (mode === 'money') {
+    const query = { guildId };
+    if (filterUserId) query.userId = filterUserId;
+
+    const allWallets = await CharacterWallet.find(query)
+      .populate('characterId')
+      .sort({ balance: -1 });
+    const valid = allWallets.filter((w) => w.characterId);
+
+    const totalPages = Math.max(1, Math.ceil(valid.length / VIEW_PER_PAGE));
+    const safePage = Math.min(Math.max(0, page), totalPages - 1);
+    const startIdx = safePage * VIEW_PER_PAGE;
+    const pageItems = valid.slice(startIdx, startIdx + VIEW_PER_PAGE);
+
+    const totalBalance = valid.reduce((sum, w) => sum + (w.balance || 0), 0);
+    const headerTitle = filterUserId
+      ? `### 📜 บัญชีการเงินของ <@${filterUserId}> (มีทั้งหมด ${valid.length} ตัวละคร)`
+      : `### 📜 บัญชีรายชื่อการเงินทุกตัวละคร (ทั้งหมด ${valid.length} ตัว)`;
+
+    const summaryLine = filterUserId
+      ? `💰 **ยอดเงินรวมทุกตัวละครของคนนี้:** ${currencyIcon} **\`${totalBalance.toLocaleString()}\`** ${currencyName}\n\n`
+      : `💰 **ยอดเงินหมุนเวียนรวมทั้งเซิร์ฟเวอร์:** ${currencyIcon} **\`${totalBalance.toLocaleString()}\`** ${currencyName}\n\n`;
+
+    const listText = pageItems.length
+      ? pageItems
+          .map((w, idx) => {
+            const activeBadge = w.characterId.isActive ? '🟢' : '⚪';
+            return `**${startIdx + idx + 1}.** ${activeBadge} **${w.characterId.name}** (<@${w.userId}>) — ${currencyIcon} \`${w.balance.toLocaleString()}\` ${currencyName}`;
+          })
+          .join('\n')
+      : filterUserId
+        ? `*ไม่พบข้อมูลกระเป๋าเงินหรือตัวละครของ <@${filterUserId}>*`
+        : '*ยังไม่มีข้อมูลกระเป๋าเงินในเซิร์ฟเวอร์นี้*';
+
+    const container = new ContainerBuilder()
+      .setAccentColor(0x10b981)
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `${headerTitle}\n` +
+            `📄 หน้า **${safePage + 1}/${totalPages}**\n` +
+            `${summaryLine}` +
+            `${listText}`
+        )
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
+      );
+
+    container.addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId(`staff_view_filter_user:money`)
+          .setPlaceholder('🔍 เลือกผู้เล่นเพื่อดูว่ามีกี่ตัวละครและยอดเงินแต่ละตัว...')
+          .setMinValues(1)
+          .setMaxValues(1)
+      )
+    );
+
+    const navButtons = [
+      new ButtonBuilder()
+        .setCustomId(`staff_view_page:money:${safePage - 1}:${filterUserId || 'all'}`)
+        .setLabel('◀️ ก่อนหน้า')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage <= 0),
+      new ButtonBuilder()
+        .setCustomId(`staff_view_page:money:${safePage + 1}:${filterUserId || 'all'}`)
+        .setLabel('ถัดไป ▶️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage >= totalPages - 1),
+    ];
+
+    if (filterUserId) {
+      navButtons.push(
+        new ButtonBuilder()
+          .setCustomId('staff_view_page:money:0:all')
+          .setLabel('🔄 ดูทุกคนทั้งหมด')
+          .setStyle(ButtonStyle.Primary)
+      );
+    }
+
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(navButtons));
+    return container;
+  }
+
+  // mode === 'char'
+  const query = { guildId, status: 'approved' };
+  if (filterUserId) query.userId = filterUserId;
+
+  const allChars = await Character.find(query).sort({ userId: 1, isActive: -1, createdAt: 1 });
+  const totalPages = Math.max(1, Math.ceil(allChars.length / VIEW_PER_PAGE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const startIdx = safePage * VIEW_PER_PAGE;
+  const pageItems = allChars.slice(startIdx, startIdx + VIEW_PER_PAGE);
+
+  const uniqueOwners = new Set(allChars.map((c) => c.userId)).size;
+
+  const headerTitle = filterUserId
+    ? `### 🎭 ตัวละครของ <@${filterUserId}> (มีทั้งหมด ${allChars.length} ตัวละคร)`
+    : `### 🎭 รายชื่อตัวละครที่อนุมัติแล้วทั้งหมด (${allChars.length} ตัว | ผู้เล่น ${uniqueOwners} คน)`;
+
+  const listText = pageItems.length
+    ? pageItems
+        .map((c, idx) => {
+          const activeTag = c.isActive ? '🟢 [ตัวหลัก]' : '⚪ [ตัวรอง]';
+          return `**${startIdx + idx + 1}.** ${activeTag} **${c.name}** (${c.race || '-'} | ${c.job || '-'} | ${c.faction || '-'}) — <@${c.userId}>`;
+        })
+        .join('\n')
+    : filterUserId
+      ? `*<@${filterUserId}> ยังไม่มีตัวละครที่ผ่านการอนุมัติในเซิร์ฟเวอร์นี้*`
+      : '*ยังไม่มีตัวละครที่อนุมัติในเซิร์ฟเวอร์นี้*';
+
+  const container = new ContainerBuilder()
+    .setAccentColor(0x6366f1)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        `${headerTitle}\n` +
+          `📄 หน้า **${safePage + 1}/${totalPages}**\n\n` +
+          `${listText}`
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
+    );
+
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new UserSelectMenuBuilder()
+        .setCustomId(`staff_view_filter_user:char`)
+        .setPlaceholder('🔍 เลือกผู้เล่นเพื่อเช็กว่ามีกี่ตัวละครและรายละเอียด...')
+        .setMinValues(1)
+        .setMaxValues(1)
+    )
+  );
+
+  const navButtons = [
+    new ButtonBuilder()
+      .setCustomId(`staff_view_page:char:${safePage - 1}:${filterUserId || 'all'}`)
+      .setLabel('◀️ ก่อนหน้า')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage <= 0),
+    new ButtonBuilder()
+      .setCustomId(`staff_view_page:char:${safePage + 1}:${filterUserId || 'all'}`)
+      .setLabel('ถัดไป ▶️')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage >= totalPages - 1),
+  ];
+
+  if (filterUserId) {
+    navButtons.push(
+      new ButtonBuilder()
+        .setCustomId('staff_view_page:char:0:all')
+        .setLabel('🔄 ดูทุกคนทั้งหมด')
+        .setStyle(ButtonStyle.Primary)
+    );
+  }
+
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(navButtons));
+  return container;
 }
 
 export async function buildStaffPanel(interaction) {
@@ -227,7 +395,6 @@ export async function buildStaffPanel(interaction) {
         .setCustomId('staff_tax_menu')
         .setLabel('🏛️ ระบบภาษี & จ่ายอัตโนมัติ')
         .setStyle(ButtonStyle.Danger)
-
     )
   );
 
@@ -254,9 +421,9 @@ export async function buildStaffPanel(interaction) {
         .setCustomId('staff_pet_menu')
         .setLabel('🐾 สัตว์เลี้ยง & ข้อความ')
         .setStyle(ButtonStyle.Success)
-
     )
   );
+
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -288,6 +455,14 @@ export async function handleStaffInteraction(interaction) {
     return interaction.deferUpdate();
   }
 
+  // เลือกผู้เล่นเพื่อกรองดูเงิน / ตัวละครรายบุคคล
+  if (interaction.isUserSelectMenu() && interaction.customId.startsWith('staff_view_filter_user:')) {
+    const mode = interaction.customId.split(':')[1];
+    const pickedUserId = interaction.values[0];
+    const container = await buildAllViewPanel(guildId, mode, 0, pickedUserId, config);
+    return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+  }
+
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff_select_item') {
     state.selectedItemId = interaction.values[0];
     const container = await buildStaffPanel(interaction);
@@ -316,6 +491,19 @@ export async function handleStaffInteraction(interaction) {
     );
     return interaction.update({
       content: `✅ ตั้งค่าห้องส่ง **ใบแจ้งรายการหักภาษี (Government Tax System)** เป็น <#${channelId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+  }
+
+  // เลือกห้องส่งประกาศผลรางวัลหวยให้ทุกคนเห็น
+  if (interaction.isChannelSelectMenu() && interaction.customId === 'staff_lottery_channel_select') {
+    const channelId = interaction.values[0];
+    await GuildConfig.findOneAndUpdate(
+      { guildId },
+      { $set: { 'lotterySettings.announceChannelId': channelId } }
+    );
+    return interaction.update({
+      content: `✅ ตั้งค่าห้องส่ง **ประกาศผลหวย (วันที่ 1 และ 16 ในโรล)** เป็น <#${channelId}> เรียบร้อยแล้ว!`,
       components: [],
     });
   }
@@ -506,6 +694,15 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
+    // ปุ่มเปลี่ยนหน้า / รีเซ็ตตัวกรอง ของหน้าต่าง "ดูเงินทุกคน" และ "ดูตัวละครทุกคน"
+    if (interaction.customId.startsWith('staff_view_page:')) {
+      const [, mode, pageStr, filterRaw] = interaction.customId.split(':');
+      const targetPage = parseInt(pageStr, 10) || 0;
+      const filterUserId = filterRaw === 'all' ? null : filterRaw;
+      const container = await buildAllViewPanel(guildId, mode, targetPage, filterUserId, config);
+      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    }
+
     if (interaction.customId === 'staff_payroll_char_menu') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -716,13 +913,19 @@ export async function handleStaffInteraction(interaction) {
     if (interaction.customId === 'staff_lottery_menu') {
       const ticketPrice = config?.lotterySettings?.ticketPrice ?? 50;
       const prizeAmount = config?.lotterySettings?.prizeAmount ?? 2000;
-      const draw = await getOrCreateCurrentDraw(guildId, config);
+      const announceChannelId = config?.lotterySettings?.announceChannelId;
+      const announceText = announceChannelId ? `<#${announceChannelId}>` : '*ยังไม่ได้กำหนด*';
+      const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
 
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('staff_lottery_edit_cfg')
           .setLabel('✏️ ตั้งราคาใบหวย & เงินรางวัล')
           .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_lottery_set_channel')
+          .setLabel('📢 เลือกห้องประกาศผลหวย')
+          .setStyle(ButtonStyle.Success),
         new ButtonBuilder()
           .setCustomId('staff_lottery_force_draw')
           .setLabel('🎲 ออกรางวัลงวดนี้ทันที')
@@ -734,8 +937,24 @@ export async function handleStaffInteraction(interaction) {
           `### 🎟️ ตั้งค่าระบบหวย *(อิงตามวันเวลาในโรล)*\n` +
           `• **งวดปัจจุบัน:** ${draw.drawLabel}\n` +
           `• **ราคาซื้อใบละ:** ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName}\n` +
-          `• **เงินรางวัลเมื่อถูกหวย:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}`,
+          `• **เงินรางวัลเมื่อถูกหวย:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}\n` +
+          `• **ห้องประกาศผลหวยให้ทุกคนเห็น:** ${announceText}`,
         components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_lottery_set_channel') {
+      const select = new ChannelSelectMenuBuilder()
+        .setCustomId('staff_lottery_channel_select')
+        .setPlaceholder('เลือกห้องแชทสำหรับประกาศผลรางวัลหวย...')
+        .setChannelTypes(ChannelType.GuildText)
+        .setMinValues(1)
+        .setMaxValues(1);
+
+      return interaction.reply({
+        content: '📢 เลือกห้องแชทสำหรับประกาศผลรางวัลหวยทุกวันที่ 1 และ 16 (ตามเวลาในโรล):',
+        components: [new ActionRowBuilder().addComponents(select)],
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -769,14 +988,16 @@ export async function handleStaffInteraction(interaction) {
     }
 
     if (interaction.customId === 'staff_lottery_force_draw') {
-      const draw = await getOrCreateCurrentDraw(guildId, config);
+      const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
       const winNum = String(crypto.randomInt(0, 100)).padStart(2, '0');
       draw.winningNumber = winNum;
       draw.drawnAt = new Date();
       await draw.save();
 
+      await announceLotteryResult(interaction.client, guildId, config, draw);
+
       return interaction.reply({
-        content: `🎉 สตาฟ (<@${userId}>) สั่งออกรางวัล **${draw.drawLabel}** เรียบร้อยแล้ว! เลขรางวัลที่ออกคือ **\`${winNum}\`** *(ผู้เล่นสามารถกดขึ้นเงินรางวัลได้ที่คำสั่ง \`/หวย\`)*`,
+        content: `🎉 สตาฟ (<@${userId}>) สั่งออกรางวัล **${draw.drawLabel}** เรียบร้อยแล้ว! เลขรางวัลที่ออกคือ **\`${winNum}\`** *(ประกาศลงห้องแจ้งเตือนแล้ว และผู้เล่นสามารถกดขึ้นเงินรางวัลได้ที่คำสั่ง \`/หวย\`)*`,
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -1213,22 +1434,10 @@ export async function handleStaffInteraction(interaction) {
     }
 
     if (interaction.customId === 'staff_money_view_all') {
-      const allWallets = await CharacterWallet.find({ guildId })
-        .populate('characterId')
-        .sort({ balance: -1 });
-      const valid = allWallets.filter((w) => w.characterId);
-      const listText = valid.length
-        ? valid
-          .map(
-            (w, idx) =>
-              `**${idx + 1}.** **${w.characterId.name}** (<@${w.userId}>) — ${currencyIcon} \`${w.balance.toLocaleString()}\` ${currencyName}`
-          )
-          .join('\n')
-        : 'ยังไม่มีข้อมูลกระเป๋าเงินในเซิร์ฟเวอร์นี้';
-
+      const container = await buildAllViewPanel(guildId, 'money', 0, null, config);
       return interaction.reply({
-        content: `📜 **บัญชีรายชื่อการเงินทุกตัวละคร (${valid.length} ตัว)**\n${listText}`,
-        flags: [MessageFlags.Ephemeral],
+        components: [container],
+        flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
       });
     }
 
@@ -1423,17 +1632,10 @@ export async function handleStaffInteraction(interaction) {
     }
 
     if (interaction.customId === 'staff_char_view_all') {
-      const allChars = await Character.find({ guildId, status: 'approved' });
-      const lines = allChars.map(
-        (c, idx) =>
-          `**${idx + 1}.** ${c.isActive ? '🟢' : '⚪'} **${c.name}** (${c.race} | ${c.job}) — <@${c.userId}>`
-      );
-
+      const container = await buildAllViewPanel(guildId, 'char', 0, null, config);
       return interaction.reply({
-        content: lines.length
-          ? `🎭 **รายชื่อตัวละครที่อนุมัติแล้วทั้งหมด (${allChars.length} ตัว)**\n${lines.join('\n')}`
-          : 'ยังไม่มีตัวละครที่อนุมัติในเซิร์ฟเวอร์นี้',
-        flags: [MessageFlags.Ephemeral],
+        components: [container],
+        flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
       });
     }
   }

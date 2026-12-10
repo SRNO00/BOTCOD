@@ -12,6 +12,7 @@ import {
   MessageFlags,
 } from 'discord.js';
 import GuildConfig from '../models/GuildConfig.js';
+import Character from '../models/Character.js';
 import CharacterWallet from '../models/CharacterWallet.js';
 import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
@@ -53,26 +54,92 @@ export function getCurrentDrawInfo(config) {
   return { drawKey, drawLabel, year, month, targetDay, rp };
 }
 
-// ตรวจสอบและออกรางวัลให้ทุกงวดที่เลยกำหนดวันที่ 1 หรือ 16 ตามเวลาในโรลแล้ว
-export async function processDueLotteryDraws(guildId, config) {
+// ส่งประกาศผลหวยเข้าห้องแจ้งเตือนที่สตาฟตั้งค่าไว้
+export async function announceLotteryResult(client, guildId, config, draw) {
+  const channelId = config?.lotterySettings?.announceChannelId;
+  if (!channelId || !client || !draw?.winningNumber) return;
+
+  const channel = await client.channels.fetch(channelId).catch(() => null);
+  if (!channel || !channel.isTextBased()) return;
+
+  const currencyName = config?.currencyName || 'เหรียญทอง';
+  const currencyIcon = config?.currencyIcon || '🪙';
+  const prizeAmount = config?.lotterySettings?.prizeAmount ?? 2000;
+
+  // ค้นหาผู้โชคดีที่ซื้อเลขตรงกับรางวัลในงวดนี้
+  const winningTickets = await LotteryTicket.find({
+    guildId,
+    drawKey: draw.drawKey,
+    purchasedNumbers: draw.winningNumber,
+  });
+
+  let winnersText = '*งวดนี้ยังไม่มีผู้โชคดีถูกรางวัล*';
+  if (winningTickets.length > 0) {
+    const winnerLines = [];
+    for (const t of winningTickets) {
+      const char = await Character.findById(t.characterId).catch(() => null);
+      const charName = char ? `**${char.name}**` : 'ตัวละคร';
+      winnerLines.push(`• 🏆 ${charName} (<@${t.userId}>)`);
+    }
+    winnersText = winnerLines.join('\n');
+  }
+
+  const container = new ContainerBuilder()
+    .setAccentColor(0xfacc15)
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        `### 📣 ประกาศผลสลากกินแบ่งประจำเมือง!\n` +
+          `📅 **${draw.drawLabel}**\n\n` +
+          `🎯 **เลขรางวัลที่ออก (2 ตัวท้าย):**\n` +
+          `# 🎊 \`${draw.winningNumber}\` 🎊\n\n` +
+          `💰 **เงินรางวัล:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}\n` +
+          `🎉 **รายชื่อผู้โชคดีในงวดนี้ (${winningTickets.length} คน):**\n${winnersText}\n\n` +
+          `-# ผู้ที่ถูกรางวัลสามารถพิมพ์คำสั่ง \`/หวย\` เพื่อกดปุ่มขึ้นเงินรางวัลเข้ากระเป๋าได้ทันที!`
+      )
+    );
+
+  await channel
+    .send({
+      components: [container],
+      flags: [MessageFlags.IsComponentsV2],
+    })
+    .catch(() => {});
+}
+
+// ตรวจสอบและออกรางวัลให้ทุกงวดที่ถึงกำหนดวันที่ 1 หรือ 16 ตามเวลาในโรลแล้ว
+export async function processDueLotteryDraws(guildId, config, client = null) {
   const rp = getRoleplayDateTime(config);
   const nowKey = rp.dateKey;
 
   const pendingDraws = await LotteryDraw.find({ guildId, winningNumber: null });
   for (const draw of pendingDraws) {
-    // ตรวจเฉพาะงวดที่สร้างตามรูปแบบวันเวลาในโรล (ขึ้นต้นด้วย Y)
-    if (draw.drawKey.startsWith('Y') && draw.drawKey < nowKey) {
+    // เมื่อวันเวลาในโรลเดินถึงหรือเลยวันที่กำหนดออกรางวัล (<= nowKey) ให้ออกรางวัลทันที
+    if (draw.drawKey.startsWith('Y') && draw.drawKey <= nowKey) {
       draw.winningNumber = pad2(randInt(0, 99));
       draw.drawnAt = new Date();
       await draw.save();
+
+      if (client) {
+        await announceLotteryResult(client, guildId, config, draw);
+      }
     }
   }
 }
 
+// ฟังก์ชันสำหรับให้ Loop ใน bot.js เรียกตรวจออกรางวัลหวยอัตโนมัติทุกเซิร์ฟเวอร์
+export async function runAutomatedLotteryDraws(client) {
+  const configs = await GuildConfig.find({});
+  for (const config of configs) {
+    await processDueLotteryDraws(config.guildId, config, client).catch(() => {});
+    // สร้างแผงหวยงวดถัดไปเตรียมไว้ล่วงหน้า
+    await getOrCreateCurrentDraw(config.guildId, config, client).catch(() => {});
+  }
+}
+
 // ดึงหรือสร้างแผงสลากงวดปัจจุบันตามวันเวลาในโรล
-export async function getOrCreateCurrentDraw(guildId, config = null) {
+export async function getOrCreateCurrentDraw(guildId, config = null, client = null) {
   const cfg = config || (await GuildConfig.findOne({ guildId }));
-  await processDueLotteryDraws(guildId, cfg);
+  await processDueLotteryDraws(guildId, cfg, client);
   const { drawKey, drawLabel } = getCurrentDrawInfo(cfg);
 
   let draw = await LotteryDraw.findOne({ guildId, drawKey });
@@ -132,7 +199,7 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
-  const draw = await getOrCreateCurrentDraw(guildId, config);
+  const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
   let ticket = await LotteryTicket.findOne({ guildId, characterId: activeChar._id, drawKey: draw.drawKey });
   if (!ticket) {
     ticket = await LotteryTicket.create({
@@ -263,7 +330,7 @@ export async function handleLotteryInteraction(interaction) {
 
   if (interaction.isStringSelectMenu() && interaction.customId === 'lottery_buy_number') {
     const chosenNum = interaction.values[0];
-    const draw = await getOrCreateCurrentDraw(guildId, config);
+    const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
 
     const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
     if (!wallet || wallet.balance < ticketPrice) {

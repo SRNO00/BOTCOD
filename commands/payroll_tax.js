@@ -145,11 +145,11 @@ async function hasStaffRole(client, guildId, config, userId) {
   return member.roles.cache.has(config.staffRoleId);
 }
 
-// หักภาษีสินค้าฟุ่มเฟือยตอนซื้อสินค้า (ยกเว้นสตาฟ + โอนเข้ายศรับภาษี + อิงเวลาโรล)
+// คำนวณและออกใบเสร็จภาษีสินค้าฟุ่มเฟือยตอนซื้อสินค้า (ยกเว้นสตาฟ + โอนเข้ายศรับภาษี + อิงเวลาโรล)
 export async function processLuxuryPurchaseTax(client, guildId, character, userId, itemName, baseTotalPrice) {
   const config = await GuildConfig.findOne({ guildId });
   const taxSettings = config?.taxAndPayrollSettings;
-  if (!taxSettings?.taxEnabled) return { taxAmount: 0, receipt: null };
+  if (taxSettings?.taxEnabled === false) return { taxAmount: 0, receipt: null };
 
   // ไม่เก็บภาษีจากคนที่มียศสตาฟ
   if (await hasStaffRole(client, guildId, config, userId)) {
@@ -159,7 +159,7 @@ export async function processLuxuryPurchaseTax(client, guildId, character, userI
   const payroll = await CharacterPayroll.findOne({ guildId, characterId: character._id });
   if (payroll?.taxExempt) return { taxAmount: 0, receipt: null };
 
-  const rate = taxSettings.luxuryTaxRate ?? 10;
+  const rate = taxSettings?.luxuryTaxRate ?? 10;
   const taxAmount = Math.floor((baseTotalPrice * rate) / 100);
   if (taxAmount <= 0) return { taxAmount: 0, receipt: null };
 

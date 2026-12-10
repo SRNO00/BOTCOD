@@ -209,13 +209,13 @@ export async function handleShopInteraction(interaction) {
     }
 
     const item = await ShopItem.findById(itemId);
-    if (!item || !item.inShop) {
-      return interaction.reply({ content: '❌ สินค้านี้ถูกนำออกจากร้านแล้ว', flags: [MessageFlags.Ephemeral] });
+    if (!item || !item.inShop || (item.stock !== -1 && item.stock <= 0)) {
+      return interaction.reply({ content: '❌ สินค้านี้หมดหรือปิดวางจำหน่ายแล้ว', flags: [MessageFlags.Ephemeral] });
     }
 
     if (item.stock !== -1 && qty > item.stock) {
       return interaction.reply({
-        content: `❌ สินค้า **${item.name}** มีในร้านเหลือเพียง **${item.stock}** ชิ้นเท่านั้น`,
+        content: `❌ สินค้า **${item.name}** ในร้านมีเหลือเพียง \`${item.stock}\` ชิ้นเท่านั้น`,
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -225,9 +225,11 @@ export async function handleShopInteraction(interaction) {
     const currencyName = config?.currencyName || 'เหรียญทอง';
     const taxEnabled = config?.taxAndPayrollSettings?.taxEnabled !== false;
     const luxuryRate = config?.taxAndPayrollSettings?.luxuryTaxRate ?? 10;
+    const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
 
     const baseCost = item.buyPrice * qty;
-    const estimatedLuxuryTax = item.isLuxury && taxEnabled ? Math.floor((baseCost * luxuryRate) / 100) : 0;
+    const estimatedLuxuryTax =
+      item.isLuxury && taxEnabled && !isStaff ? Math.floor((baseCost * luxuryRate) / 100) : 0;
     const grandTotalCost = baseCost + estimatedLuxuryTax;
 
     const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
@@ -236,12 +238,12 @@ export async function handleShopInteraction(interaction) {
         content:
           `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอ (ราคาสินค้า \`${baseCost.toLocaleString()}\`` +
           (estimatedLuxuryTax > 0 ? ` + ภาษีสินค้าฟุ่มเฟือย \`${estimatedLuxuryTax.toLocaleString()}\`` : '') +
-          ` = ต้องใช้ \`${grandTotalCost.toLocaleString()}\` ${currencyName})`,
+          ` = ต้องใช้ \`${grandTotalCost.toLocaleString()}\` ${currencyName} แต่มี \`${(wallet?.balance || 0).toLocaleString()}\`)`,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    // หักเงินค่าสินค้า + ภาษีฟุ่มเฟือย (ถ้ามี)
+    // 1. คำนวณและส่งภาษีสินค้าฟุ่มเฟือย (ถ้ามี) + หักเงินผู้ซื้อ
     let actualTax = 0;
     if (item.isLuxury && taxEnabled) {
       const taxRes = await processLuxuryPurchaseTax(
@@ -258,15 +260,18 @@ export async function handleShopInteraction(interaction) {
     wallet.balance -= baseCost + actualTax;
     await wallet.save();
 
+    // 2. หักสต็อกสินค้าในร้าน (ถ้าไม่ได้ตั้งเป็น -1 ไม่จำกัด)
+    let soldOutNote = '';
     if (item.stock !== -1) {
-      item.stock -= qty;
-      if (item.stock <= 0) {
-        item.stock = 0;
+      item.stock = Math.max(0, item.stock - qty);
+      if (item.stock === 0) {
         item.inShop = false;
+        soldOutNote = '\n*(สินค้าชิ้นนี้ถูกซื้อจนหมดสต็อกและนำออกจากหน้าร้านแล้ว)*';
       }
       await item.save();
     }
 
+    // 3. เพิ่มไอเท็มเข้ากระเป๋าตัวละคร
     let inv = await PlayerInventory.findOne({ characterId: activeChar._id, guildId });
     if (!inv) {
       inv = await PlayerInventory.create({
@@ -288,7 +293,7 @@ export async function handleShopInteraction(interaction) {
         : '';
 
     return interaction.reply({
-      content: `✅ **${activeChar.name}** ซื้อ ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น เรียบร้อยแล้ว (จ่ายสุทธิ ${currencyIcon} \`${(baseCost + actualTax).toLocaleString()}\` ${currencyName}${taxMsg})`,
+      content: `✅ **${activeChar.name}** ซื้อ ${item.icon} **${item.name}** จำนวน **${qty}** ชิ้น เรียบร้อยแล้ว (จ่ายสุทธิ ${currencyIcon} \`${(baseCost + actualTax).toLocaleString()}\` ${currencyName}${taxMsg})${soldOutNote}`,
       flags: [MessageFlags.Ephemeral],
     });
   }
@@ -321,7 +326,7 @@ export default {
     const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id, interaction.member);
     if (!activeChar) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อนครับ',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }

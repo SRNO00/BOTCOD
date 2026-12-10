@@ -27,6 +27,7 @@ import lotteryCommand, { handleLotteryInteraction } from './commands/lottery.js'
 import petCommand, { handlePetInteraction } from './commands/pet.js';
 import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } from './commands/payroll_tax.js';
 import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
+import { runAutomatedLotteryDraws } from './commands/lottery.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
@@ -90,6 +91,10 @@ client.once(Events.ClientReady, async (readyClient) => {
   setInterval(() => {
     runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax interval error:', err));
   }, 60 * 60 * 1000);
+  setInterval(() => {
+  runAutomatedPayrollAndTax(client);
+  runAutomatedLotteryDraws(client);
+}, 60 * 1000);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
