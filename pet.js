@@ -155,7 +155,7 @@ export async function buildPetPanel(interaction, activeChar, bannerMsg = '') {
   let shopText =
     `### 🐾 ร้านรับเลี้ยงสัตว์คู่ใจ (หน้า ${safePage + 1}/${totalPages})\n` +
     `🎭 ตัวละคร: **${activeChar.name}** | ยอดเงินคงเหลือ: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n` +
-    `> *ลูบหัวน้องได้วันละ 1 ครั้ง (ตามเวลาจริง) หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (\`/หวย\`) ของคุณทันที!*\n\n` +
+    `> *ลูบหัวน้องได้วันละ 1 ครั้ง (ตามเวลาจริง) หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (/หวย) ของคุณทันที!*\n\n` +
     `${listLines}`;
 
   if (bannerMsg) {
