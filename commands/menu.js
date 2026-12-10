@@ -34,7 +34,7 @@ export function buildPlayerMenuContainer(guildName = 'Crossroads Of Destiny') {
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId('hub_btn_profile')
-      .setLabel('🪪 โปรไฟล์ & กระเป๋าเงิน')
+      .setLabel('🪪 โปรไฟล์')
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId('hub_btn_pet')
@@ -50,7 +50,7 @@ export function buildPlayerMenuContainer(guildName = 'Crossroads Of Destiny') {
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('hub_btn_salary')
-      .setLabel('💵 รับเงินเดือน')
+      .setLabel('💵 เงินเดือน')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('hub_btn_dice')

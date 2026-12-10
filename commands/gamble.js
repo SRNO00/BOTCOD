@@ -506,25 +506,29 @@ export async function handleGambleInteraction(interaction) {
   }
 
   // รับค่าเปิดวงเกม SHOTS จาก Modal (ระบบเป็นโฮสต์ คนเปิดวงลงเล่นเป็นผู้เล่น #1)
+  // รับค่าเปิดวงเกม SHOTS จาก Modal (ระบบเป็นโฮสต์ คนเปิดวงลงเล่นเป็นผู้เล่น #1)
   if (interaction.isModalSubmit() && interaction.customId === 'gamble_shots_modal_create') {
+    // 1. บอก Discord ทันทีว่ากำลังประมวลผล (ยืดเวลาจาก 3 วินาที เป็น 15 นาที)
+    await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+
     const gCfg = getGameConfig(config, 'shots');
     const rawBet = parseInt(interaction.fields.getTextInputValue('shots_bet'), 10);
     const stakeNote = interaction.fields.getTextInputValue('shots_stake')?.trim() || '';
 
     const bet = isNaN(rawBet) || rawBet < 0 ? gCfg.minBet : rawBet;
     if (bet === 0 && !stakeNote) {
-      return interaction.reply({
+      // เปลี่ยนจาก reply เป็น editReply
+      return interaction.editReply({
         content: '❌ กรุณาระบุจำนวนเงินเดิมพัน หรือระบุสิ่งของที่พนันอย่างน้อย 1 อย่างครับ',
-        flags: [MessageFlags.Ephemeral],
       });
     }
 
     if (bet > 0) {
       const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
       if (!wallet || wallet.balance < bet) {
-        return interaction.reply({
+        // เปลี่ยนจาก reply เป็น editReply
+        return interaction.editReply({
           content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอสำหรับเปิดวงเดิมพัน \`${bet.toLocaleString()}\` ${currencyName}`,
-          flags: [MessageFlags.Ephemeral],
         });
       }
       wallet.balance -= bet;
@@ -565,9 +569,9 @@ export async function handleGambleInteraction(interaction) {
           { $inc: { balance: bet } }
         );
       }
-      return interaction.reply({
+      // เปลี่ยนจาก reply เป็น editReply
+      return interaction.editReply({
         content: '❌ ไม่สามารถส่งการ์ดวงเล่นลงในห้องนี้ได้ (กรุณาเช็กสิทธิ์ Send Messages ของบอทในห้องนี้)',
-        flags: [MessageFlags.Ephemeral],
       });
     }
 
@@ -578,9 +582,9 @@ export async function handleGambleInteraction(interaction) {
 
     shotsLobbies.set(sentMsg.id, lobby);
 
-    return interaction.reply({
+    // เปลี่ยนจาก reply เป็น editReply
+    return interaction.editReply({
       content: '🍸 เปิดวงดวล **Shots (ค็อกเทลมีพิษ)** ในห้องนี้เรียบร้อยแล้ว! รอผู้เล่นคนที่ 2 กดเข้าร่วมได้เลยครับ',
-      flags: [MessageFlags.Ephemeral],
     });
   }
 
