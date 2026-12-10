@@ -17,7 +17,6 @@ function randInt(min, maxInclusive) {
   return crypto.randomInt(min, maxInclusive + 1);
 }
 
-// แปลงสูตรลูกเต๋า ไม่จำกัดจำนวนลูกเต๋าและจำนวนหน้าเต๋า (เช่น "2d6+3", "1d20", "50d1000-5")
 function parseDiceNotation(rawInput) {
   const cleaned = (rawInput || '1d20').replace(/\s+/g, '').toLowerCase();
   const match = cleaned.match(/^(\d*)d(\d+)([+-]\d+)?$/);
@@ -27,8 +26,8 @@ function parseDiceNotation(rawInput) {
   const sides = parseInt(match[2], 10);
   const modifier = match[3] ? parseInt(match[3], 10) : 0;
 
-  if (count < 1 || !Number.isSafeInteger(count)) {
-    return { error: '❌ จำนวนลูกเต๋าต้องเป็นตัวเลขตั้งแต่ `1` ขึ้นไป' };
+  if (count < 1 || count > 100000 || !Number.isSafeInteger(count)) {
+    return { error: '❌ จำนวนลูกเต๋าต้องอยู่ระหว่าง `1` ถึง `100,000` ลูก' };
   }
   if (sides < 2 || !Number.isSafeInteger(sides)) {
     return { error: '❌ จำนวนหน้าเต๋าต้องเป็นตัวเลขตั้งแต่ `2` ขึ้นไป' };
@@ -51,22 +50,20 @@ function rollDice(parsed) {
   let sum = 0;
   for (let i = 0; i < parsed.count; i++) {
     const val = randInt(1, parsed.sides);
-    rolls.push(val);
+    if (rolls.length < 35) rolls.push(val);
     sum += val;
   }
   const total = sum + parsed.modifier;
-  return { rolls, sum, total };
+  return { rolls, totalCount: parsed.count, sum, total };
 }
 
 function buildDiceResultContainer(charName, userId, parsed, result, reason = '') {
   const { modifier, formula } = parsed;
-  const { rolls, total } = result;
+  const { rolls, totalCount, total } = result;
 
-  // ป้องกันข้อความยาวเกินขีดจำกัด Discord กรณีทอยเต๋าจำนวนมาก
-  let rollsDetail = rolls.map((r) => `\`${r}\``).join(' + ');
-  if (rollsDetail.length > 1500) {
-    const preview = rolls.slice(0, 30).map((r) => `\`${r}\``).join(' + ');
-    rollsDetail = `${preview} + ... *(แสดง 30 ลูกแรกจากทั้งหมด ${rolls.length.toLocaleString()} ลูก)*`;
+  let rollsDetail = rolls.map((r) => `\`${r.toLocaleString()}\``).join(' + ');
+  if (totalCount > rolls.length) {
+    rollsDetail += ` + ... *(แสดง ${rolls.length} ลูกแรกจากทั้งหมด ${totalCount.toLocaleString()} ลูก)*`;
   }
 
   const modDetail = modifier > 0 ? ` + \`${modifier.toLocaleString()}\`` : modifier < 0 ? ` - \`${Math.abs(modifier).toLocaleString()}\`` : '';
@@ -78,6 +75,10 @@ function buildDiceResultContainer(charName, userId, parsed, result, reason = '')
     `🎯 **ผลลัพธ์รวม:** **\`${total.toLocaleString()}\`**\n` +
     `-# รายละเอียดลูกเต๋า: [ ${rollsDetail} ]${modDetail}`;
 
+  // ป้องกัน customId เกิน 100 ตัวอักษรของ Discord
+  const safeFormulaId = `dice_reroll:${formula}`.slice(0, 95);
+  const safeLabel = `🔄 ทอย ${formula} ซ้ำ`.slice(0, 75);
+
   const container = new ContainerBuilder()
     .setAccentColor(0x3b82f6)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(content))
@@ -87,8 +88,8 @@ function buildDiceResultContainer(charName, userId, parsed, result, reason = '')
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId(`dice_reroll:${formula}`)
-          .setLabel(`🔄 ทอย ${formula} ซ้ำ`.slice(0, 80))
+          .setCustomId(safeFormulaId)
+          .setLabel(safeLabel)
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId('dice_reroll:1d6')
@@ -155,7 +156,7 @@ export async function handleDiceInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('ทอยเต๋า')
-    .setDescription('ทอยลูกเต๋าสำหรับโรลเพลย์ (ไม่จำกัดจำนวนเต๋าและหน้าเต๋า เช่น 1d20, 2d6+3, 1d1000)')
+    .setDescription('ทอยลูกเต๋าสำหรับโรลเพลย์ (ไม่จำกัดหน้าเต๋า เช่น 1d20, 2d6+3, 1d1000)')
     .addStringOption((opt) =>
       opt
         .setName('สูตรเต๋า')

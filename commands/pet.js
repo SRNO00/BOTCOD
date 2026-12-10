@@ -19,7 +19,7 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import CharacterPet from '../models/CharacterPet.js';
 import { LotteryTicket } from '../models/LotteryData.js';
 import { getActiveCharacter } from './char.js';
-import { getOrCreateCurrentDraw, getThaiNow } from './lottery.js';
+import { getOrCreateCurrentDraw } from './lottery.js';
 
 function randInt(min, maxInclusive) {
   return crypto.randomInt(min, maxInclusive + 1);
@@ -29,12 +29,15 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-function getTodayDateKey() {
-  const th = getThaiNow();
-  return `${th.getUTCFullYear()}-${pad2(th.getUTCMonth() + 1)}-${pad2(th.getUTCDate())}`;
+// ดึงรหัสวันที่ปัจจุบันตามเวลาจริง (เวลาไทย UTC+7) เช่น "2026-12-10"
+function getTodayRealDateKey() {
+  const th = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const y = th.getUTCFullYear();
+  const m = pad2(th.getUTCMonth() + 1);
+  const d = pad2(th.getUTCDate());
+  return `${y}-${m}-${d}`;
 }
 
-// รายชื่อสัตว์เลี้ยงทั้งหมด 29 ชนิดตามรายการ
 export const PET_SPECIES = [
   { key: 'cat', icon: '🐈', name: 'แมว' },
   { key: 'dog', icon: '🐶', name: 'สุนัข' },
@@ -83,17 +86,16 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
   const config = await GuildConfig.findOne({ guildId });
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
+  const todayKey = getTodayRealDateKey();
 
   const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
   const pet = await CharacterPet.findOne({ guildId, characterId: activeChar._id });
-  const todayKey = getTodayDateKey();
 
   const container = new ContainerBuilder().setAccentColor(0xec4899);
 
-  // กรณีตัวละครมีสัตว์เลี้ยงแล้ว
   if (pet) {
     const sp = PET_SPECIES.find((s) => s.key === pet.speciesKey) || { icon: '🐾', name: pet.speciesKey };
     const alreadyPettedToday = pet.lastPetDateKey === todayKey;
@@ -101,7 +103,7 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
     let statusText =
       `### ${sp.icon} สัตว์เลี้ยงคู่ใจของ ${activeChar.name}\n` +
       `• **ชื่อสัตว์เลี้ยง:** **${pet.petName}** *(${sp.icon} ${sp.name})*\n` +
-      `• **โควต้าลูบหัววันนี้:** ${alreadyPettedToday ? '🔴 **ใช้สิทธิ์ครบแล้ว (1/1 ครั้ง)** — กลับมาใหม่พรุ่งนี้' : '🟢 **พร้อมให้ลูบหัว (0/1 ครั้ง)**'}\n`;
+      `• **โควต้าลูบหัววันนี้:** ${alreadyPettedToday ? '🔴 **ใช้สิทธิ์ครบแล้ว (1/1 ครั้ง)** — รีเซ็ตหลังเที่ยงคืน' : '🟢 **พร้อมให้ลูบหัว (0/1 ครั้ง)**'}\n`;
 
     if (pet.lastInteractionLog) {
       statusText += `\n💬 **ปฏิกิริยาล่าสุดของ ${pet.petName}:**\n> ${pet.lastInteractionLog}`;
@@ -117,7 +119,7 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
         new ActionRowBuilder().addComponents(
           new ButtonBuilder()
             .setCustomId('pet_btn_headpat')
-            .setLabel(alreadyPettedToday ? '⏳ ลูบหัวไปแล้ววันนี้' : `✋ ลูบหัว ${pet.petName}`)
+            .setLabel(alreadyPettedToday ? '⏳ ลูบหัวไปแล้ววันนี้' : `✋ ลูบหัว ${pet.petName}`.slice(0, 80))
             .setStyle(ButtonStyle.Primary)
             .setDisabled(alreadyPettedToday),
           new ButtonBuilder()
@@ -134,7 +136,6 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
     return container;
   }
 
-  // กรณีตัวละครยังไม่มีสัตว์เลี้ยง -> แสดงร้านขายสัตว์เลี้ยงทั้ง 29 ชนิด (แบ่ง 2 หน้า เพราะ Select Menu รับได้สูงสุด 25 ตัวเลือก)
   const disabledSet = new Set(config?.petSettings?.disabledSpecies || []);
   const availableSpecies = PET_SPECIES.filter((s) => !disabledSet.has(s.key));
 
@@ -155,7 +156,7 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
   let shopText =
     `### 🐾 ร้านรับเลี้ยงสัตว์คู่ใจ (หน้า ${safePage + 1}/${totalPages})\n` +
     `🎭 ตัวละคร: **${activeChar.name}** | ยอดเงินคงเหลือ: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n` +
-    `> *ลูบหัวน้องได้วันละ 1 ครั้ง หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (`/หวย`) ของคุณทันที!*\n\n` +
+    `> *ลูบหัวน้องได้วันละ 1 ครั้ง (ตามเวลาจริง) หากน้องอารมณ์ดีจะใบ้เลขเด็ดส่งตรงเข้าใบหวย (`/หวย`) ของคุณทันที!*\n\n` +
     `${listLines}`;
 
   if (bannerMsg) {
@@ -174,8 +175,8 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
         pageItems.map((s) => {
           const price = getPetPrice(config, s.key);
           return {
-            label: `${s.icon} ${s.name} — ${price.toLocaleString()} ${currencyName}`,
-            description: `กดเพื่อซื้อและตั้งชื่อ ${s.name}`,
+            label: `${s.icon} ${s.name} — ${price.toLocaleString()} ${currencyName}`.slice(0, 100),
+            description: `กดเพื่อซื้อและตั้งชื่อ ${s.name}`.slice(0, 100),
             value: s.key,
           };
         })
@@ -215,7 +216,6 @@ export async function handlePetInteraction(interaction) {
     return interaction.reply({ content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อน', flags: [MessageFlags.Ephemeral] });
   }
 
-  // เลือกซื้อสัตว์เลี้ยง -> เปิด Modal ตั้งชื่อ
   if (interaction.isStringSelectMenu() && interaction.customId === 'pet_buy_select') {
     const speciesKey = interaction.values[0];
     const sp = PET_SPECIES.find((s) => s.key === speciesKey);
@@ -238,15 +238,14 @@ export async function handlePetInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  // ยืนยันซื้อสัตว์เลี้ยงจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('pet_modal_buy:')) {
     const speciesKey = interaction.customId.replace('pet_modal_buy:', '');
-    const sp = PET_SPECIES.find((s) => s.key === speciesKey);
+    const sp = PET_SPECIES.find((s) => s.key === speciesKey) || { icon: '🐾', name: speciesKey };
     const petName = interaction.fields.getTextInputValue('pet_name_input').trim().slice(0, 40) || sp.name;
 
     const existing = await CharacterPet.findOne({ guildId, characterId: activeChar._id });
     if (existing) {
-      return interaction.reply({ content: '⚠️ ตัวละครนี้มีสัตว์เลี้ยงอยู่แล้ว', flags: [MessageFlags.Ephemeral] });
+      return interaction.reply({ content: '⚠️ ตัวละครนี้มีสัตว์เลี้ยงอยู่แล้วครับ', flags: [MessageFlags.Ephemeral] });
     }
 
     const price = getPetPrice(config, speciesKey);
@@ -273,10 +272,12 @@ export async function handlePetInteraction(interaction) {
       interaction,
       `🎉 **รับเลี้ยง ${sp.icon} ${petName} (${sp.name}) เรียบร้อยแล้ว!** (จ่ายไป ${currencyIcon} \`${price.toLocaleString()}\` ${currencyName})`
     );
-    return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return interaction.reply({
+      components: [container],
+      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+    });
   }
 
-  // ยืนยันเปลี่ยนชื่อสัตว์เลี้ยง
   if (interaction.isModalSubmit() && interaction.customId === 'pet_modal_rename') {
     const newName = interaction.fields.getTextInputValue('new_pet_name').trim().slice(0, 40);
     if (!newName) {
@@ -293,7 +294,10 @@ export async function handlePetInteraction(interaction) {
     }
 
     const container = await buildPetPanel(interaction, `✏️ เปลี่ยนชื่อสัตว์เลี้ยงเป็น **${pet.petName}** เรียบร้อยแล้ว!`);
-    return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    return interaction.reply({
+      components: [container],
+      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+    });
   }
 
   if (interaction.isButton()) {
@@ -335,17 +339,16 @@ export async function handlePetInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // กดลูบหัวสัตว์เลี้ยง (จำกัด 1 ครั้งต่อวัน ใช้โควต้าร่วมกันระหว่างใบ้เลขและพูดข้อความ)
     if (interaction.customId === 'pet_btn_headpat') {
       const pet = await CharacterPet.findOne({ guildId, characterId: activeChar._id });
       if (!pet) {
         return interaction.reply({ content: '⚠️ คุณยังไม่มีสัตว์เลี้ยง', flags: [MessageFlags.Ephemeral] });
       }
 
-      const todayKey = getTodayDateKey();
+      const todayKey = getTodayRealDateKey();
       if (pet.lastPetDateKey === todayKey) {
         return interaction.reply({
-          content: `⏳ วันนี้คุณลูบหัว **${pet.petName}** ไปแล้ว (จำกัด 1 ครั้งต่อวัน) กลับมาใหม่พรุ่งนี้นะ!`,
+          content: `⏳ วันนี้คุณลูบหัว **${pet.petName}** ไปแล้ว (จำกัด 1 ครั้งต่อวันตามเวลาจริง)`,
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -357,9 +360,8 @@ export async function handlePetInteraction(interaction) {
       pet.lastPetDateKey = todayKey;
 
       if (isHappy) {
-        // น้องพอใจ -> สุ่มเลขเด็ด 2 ตัว และส่งเข้าใบหวยงวดปัจจุบันของตัวละครทันที
         const hintNumber = pad2(randInt(0, 99));
-        const draw = await getOrCreateCurrentDraw(guildId);
+        const draw = await getOrCreateCurrentDraw(guildId, config);
 
         let ticket = await LotteryTicket.findOne({ guildId, characterId: activeChar._id, drawKey: draw.drawKey });
         if (!ticket) {
@@ -377,14 +379,13 @@ export async function handlePetInteraction(interaction) {
           await ticket.save();
         }
 
-        const logMsg = `💖 **${pet.petName}** (${sp.icon}) รู้สึกพอใจมาก! น้องเขี่ยเลขเด็ด **\`${hintNumber}\`** ให้คุณ *(เลขนี้ไปปรากฏในใบหวยงวด ${draw.drawLabel} ของคุณแล้ว!)*`;
+        const logMsg = `💖 **${pet.petName}** (${sp.icon}) รู้สึกพอใจมาก! น้องเขี่ยเลขเด็ด **\`${hintNumber}\`** ให้คุณ *(เลขนี้ไปปรากฏในใบหวย ${draw.drawLabel} ของคุณแล้ว!)*`;
         pet.lastInteractionLog = logMsg;
         await pet.save();
 
         const container = await buildPetPanel(interaction);
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       } else {
-        // น้องเฉยๆ หรืออารมณ์ไม่ดี -> สุ่มข้อความจากคลังที่สตาฟพิมพ์ไว้
         const pool = config?.petSettings?.dialoguePool?.length
           ? config.petSettings.dialoguePool
           : ['เอียงคอมองคุณนิ่งๆ แล้วเดินหนีไปนอน...'];

@@ -19,20 +19,19 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import { getActiveCharacter } from './char.js';
 
 export const GAME_META = {
-  blackjack: { name: 'Blackjack (ไพ่ 21)', icon: '🃏', desc: 'จั่วไพ่สู้แต้มกับเจ้ามือ ห้ามเกิน 21 แต้ม (สุ่มสำรับไพ่จริง)' },
+  blackjack: { name: 'Blackjack (ไพ่ 21)', icon: '🃏', desc: 'จั่วไพ่สู้แต้มกับเจ้ามือ ห้ามเกิน 21 แต้ม' },
   slot: { name: 'Slot Machine (สล็อต)', icon: '🎰', desc: 'หมุนวงล้อ 3 ช่อง ลุ้นสัญลักษณ์เรียงรับรางวัล' },
   russian: { name: 'Russian Roulette (รัสเซียนรูเล็ต)', icon: '🔫', desc: 'ลูกโม่ 6 นัด เล่นคนเดียวหรือตั้งวงดวลกับคนอื่นในห้อง' },
   hilow: { name: 'Lower or Higher (สูงหรือต่ำ)', icon: '🔼', desc: 'ทายไพ่ใบถัดไปว่าจะสูงกว่าหรือต่ำกว่าใบแรก' },
   roulette: { name: 'Roulette (รูเล็ต)', icon: '🎡', desc: 'สุ่มเลข 0-36 จริง (แทงสีแดง สีดำ หรือเลข 0)' },
   race: { name: 'Race (แข่งม้า)', icon: '🏇', desc: 'เลือกม้าแข่งหมายเลข 1-4 ลุ้นเข้าเส้นชัย' },
-  shots: { name: 'Shots (ค็อกเทลมีพิษ)', icon: '🍸', desc: 'โฮสต์ใส่พิษ 3 จาก 5 แก้ว ผู้เล่น 2 คนผลัดกันหยิบ ใครโดนพิษแพ้!' },
+  shots: { name: 'Shots (ค็อกเทลมีพิษ)', icon: '🍸', desc: 'โฮสต์ใส่พิษ 3 จาก 5 แก้ว ผู้เล่น 2 คนผลัดกันหยิบ' },
 };
 
 const gambleSessions = new Map();
 const rrLobbies = new Map();
 const shotsLobbies = new Map();
 
-// ฟังก์ชันสุ่มตัวเลขที่ยุติธรรมด้วย crypto.randomInt
 function randInt(min, maxInclusive) {
   return crypto.randomInt(min, maxInclusive + 1);
 }
@@ -83,7 +82,6 @@ const RANKS = [
   { label: 'K', val: 10, num: 13 },
 ];
 
-// สร้างและสับสำรับไพ่ 52 ใบจริง (Fisher-Yates Shuffle)
 function createShuffledDeck() {
   const deck = [];
   for (const s of SUITS) {
@@ -127,9 +125,7 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
   } = lobby;
 
   const totalPot = bet * players.length;
-  const stakeDisplay = stakeNote
-    ? `\n🎁 **ของเดิมพันพิเศษ:** ${stakeNote}`
-    : '';
+  const stakeDisplay = stakeNote ? `\n🎁 **ของเดิมพันพิเศษ:** ${stakeNote}` : '';
 
   const playerLines = players.length
     ? players
@@ -152,8 +148,7 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
   } else if (status === 'host_setup') {
     phaseInfo =
       `\n\n🧪 **ขั้นตอนของโฮสต์ (<@${hostId}>):**\n` +
-      `โฮสต์กำลังผสมค็อกเทล 5 แก้ว และแอบใส่ **ยาพิษ (ฤทธิ์อาเจียน + เพลีย + มึนเมา) จำนวน \`${poisonIndices.length}/3\` แก้ว**\n` +
-      `*(เฉพาะโฮสต์เท่านั้นที่กดปุ่มเลือกใส่ยาพิษได้ ผู้เล่นจะไม่เห็นว่าแก้วไหนมีพิษ)*`;
+      `โฮสต์กำลังผสมค็อกเทล 5 แก้ว และใส่ **ยาพิษ จำนวน \`${poisonIndices.length}/3\` แก้ว** *(กดปุ่มเลือกแก้วด้านล่างหรือกดปุ่มสุ่ม)*`;
   } else if (status === 'playing') {
     const currentPlayer = players[turnIndex];
     phaseInfo =
@@ -164,7 +159,7 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
   let content =
     `### 🍸 เกม Shots — ค็อกเทลใดมีพิษ?\n` +
     `🎩 **โฮสต์ (ผู้ผสมแก้ว):** **${hostCharName}** (<@${hostId}>) *(ไม่ร่วมลงเล่น)*\n` +
-    `💰 **เงินเดิมพันคนละ:** ${currencyIcon} \`${bet.toLocaleString()}\` ${currencyName} | **เงินรางวัลรวม: ${currencyIcon} \`${totalPot.toLocaleString()}\` ${currencyName}**${stakeDisplay}\n\n` +
+    `💰 **เดิมพันคนละ:** ${currencyIcon} \`${bet.toLocaleString()}\` ${currencyName} | **รางวัลรวม: ${currencyIcon} \`${totalPot.toLocaleString()}\` ${currencyName}**${stakeDisplay}\n\n` +
     `**รายชื่อผู้เข้าแข่งขัน (2 คน):**\n${playerLines}${phaseInfo}`;
 
   if (statusLog) {
@@ -181,22 +176,21 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('gamble_shots_join')
-          .setLabel(`🙋 เข้าร่วมเล่น (${bet.toLocaleString()} ${currencyName})`)
+          .setLabel(`🙋 เข้าร่วมเล่น (${bet.toLocaleString()})`)
           .setStyle(ButtonStyle.Success)
           .setDisabled(players.length >= 2),
         new ButtonBuilder()
           .setCustomId('gamble_shots_cancel')
-          .setLabel('❌ ยกเลิกวง (คืนเงิน)')
+          .setLabel('❌ ยกเลิกวง')
           .setStyle(ButtonStyle.Danger)
       )
     );
   } else if (status === 'host_setup') {
-    // ปุ่มให้โฮสต์กดเลือกใส่ยาพิษ 3 จาก 5 แก้ว
     const glassButtons = [0, 1, 2, 3, 4].map((idx) => {
       const hasPoison = poisonIndices.includes(idx);
       return new ButtonBuilder()
         .setCustomId(`gamble_shots_poison_${idx}`)
-        .setLabel(hasPoison ? `☠️ แก้ว #${idx + 1} (พิษ)` : `🍸 แก้ว #${idx + 1}`)
+        .setLabel(hasPoison ? `☠️ แก้ว #${idx + 1}` : `🍸 แก้ว #${idx + 1}`)
         .setStyle(hasPoison ? ButtonStyle.Danger : ButtonStyle.Secondary);
     });
     container.addActionRowComponents(new ActionRowBuilder().addComponents(glassButtons));
@@ -205,16 +199,16 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('gamble_shots_random_poison')
-          .setLabel('🎲 ให้ระบบสุ่มใส่พิษ 3 แก้ว')
+          .setLabel('🎲 สุ่มใส่พิษ 3 แก้ว')
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId('gamble_shots_serve')
-          .setLabel(`🍸 เสิร์ฟค็อกเทลให้ผู้เล่น (${poisonIndices.length}/3 พิษ)`)
+          .setLabel(`🍸 เสิร์ฟแก้ว (${poisonIndices.length}/3)`)
           .setStyle(ButtonStyle.Success)
           .setDisabled(poisonIndices.length !== 3),
         new ButtonBuilder()
           .setCustomId('gamble_shots_cancel')
-          .setLabel('❌ ยกเลิกวง')
+          .setLabel('❌ ยกเลิก')
           .setStyle(ButtonStyle.Secondary)
       )
     );
@@ -226,7 +220,7 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
       if (pickedBy) {
         return new ButtonBuilder()
           .setCustomId(`gamble_shots_pick_${idx}`)
-          .setLabel(isPoison ? `☠️ แก้ว #${idx + 1} (มีพิษ!)` : `✅ แก้ว #${idx + 1} (ปลอดภัย)`)
+          .setLabel(isPoison ? `☠️ #${idx + 1} พิษ!` : `✅ #${idx + 1} รอด`)
           .setStyle(isPoison ? ButtonStyle.Danger : ButtonStyle.Success)
           .setDisabled(true);
       }
@@ -234,14 +228,14 @@ function buildShotsLobbyContainer(lobby, statusLog = '') {
       if (status === 'finished') {
         return new ButtonBuilder()
           .setCustomId(`gamble_shots_pick_${idx}`)
-          .setLabel(isPoison ? `☠️ แก้ว #${idx + 1} (พิษ)` : `🍸 แก้ว #${idx + 1} (ปกติ)`)
+          .setLabel(isPoison ? `☠️ #${idx + 1} พิษ` : `🍸 #${idx + 1} ปกติ`)
           .setStyle(isPoison ? ButtonStyle.Danger : ButtonStyle.Secondary)
           .setDisabled(true);
       }
 
       return new ButtonBuilder()
         .setCustomId(`gamble_shots_pick_${idx}`)
-        .setLabel(`🍸 หยิบแก้ว #${idx + 1}`)
+        .setLabel(`🍸 แก้ว #${idx + 1}`)
         .setStyle(ButtonStyle.Primary);
     });
     container.addActionRowComponents(new ActionRowBuilder().addComponents(glassButtons));
@@ -577,7 +571,16 @@ export async function handleGambleInteraction(interaction) {
       lobby,
       '📣 เปิดวงเรียบร้อย! ผู้เล่น 2 คนในห้องกดปุ่ม **🙋 เข้าร่วมเล่น** ได้เลย *(โฮสต์ไม่ร่วมลงเล่น)*'
     );
-    const sentMsg = await interaction.channel.send({
+
+    const targetChannel = interaction.channel || (await interaction.client.channels.fetch(interaction.channelId).catch(() => null));
+    if (!targetChannel) {
+      return interaction.reply({
+        content: '❌ ไม่สามารถส่งการ์ดวงเล่นลงในห้องนี้ได้ (กรุณาเช็กสิทธิ์ Send Messages ของบอทในห้องนี้)',
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    const sentMsg = await targetChannel.send({
       components: [lobbyContainer],
       flags: [MessageFlags.IsComponentsV2],
     });
@@ -591,9 +594,6 @@ export async function handleGambleInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // ========================================================================
-    // เกม SHOTS (ค็อกเทลมีพิษ: โฮสต์ 1 + ผู้เล่น 2 คน)
-    // ========================================================================
     if (interaction.customId === 'gamble_shots_open_modal') {
       const gCfg = getGameConfig(config, 'shots');
       const modal = new ModalBuilder()
@@ -603,7 +603,7 @@ export async function handleGambleInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('shots_bet')
-              .setLabel(`เงินเดิมพันต่อคน (${currencyName}) (ใส่ 0 ได้ถ้าพนันของ)`)
+              .setLabel('เงินเดิมพันต่อคน (ใส่ 0 ได้ถ้าพนันของ)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(gCfg.minBet))
               .setRequired(true)
@@ -611,9 +611,9 @@ export async function handleGambleInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('shots_stake')
-              .setLabel('สิ่งที่พนันเพิ่มเติม / เงื่อนไขโรล (ไม่บังคับ)')
+              .setLabel('สิ่งที่พนันเพิ่มเติม / เงื่อนไขโรล')
               .setStyle(TextInputStyle.Short)
-              .setPlaceholder('เช่น ผู้แพ้ต้องทำตามคำสั่ง 1 อย่าง หรือ ไอเท็มพิเศษ')
+              .setPlaceholder('เช่น ผู้แพ้ต้องทำตามคำสั่ง 1 อย่าง')
               .setRequired(false)
           )
         );
@@ -690,7 +690,7 @@ export async function handleGambleInteraction(interaction) {
       } else {
         if (lobby.poisonIndices.length >= 3) {
           return interaction.reply({
-            content: '⚠️ ใส่ยาพิษครบ 3 แก้วแล้ว! กดซ้ำที่แก้วเดิมหากต้องการเอาออก หรือกดปุ่ม **🍸 เสิร์ฟค็อกเทล**',
+            content: '⚠️ ใส่ยาพิษครบ 3 แก้วแล้ว! กดซ้ำที่แก้วเดิมหากต้องการเอาออก หรือกดปุ่ม **🍸 เสิร์ฟแก้ว**',
             flags: [MessageFlags.Ephemeral],
           });
         }
@@ -719,7 +719,7 @@ export async function handleGambleInteraction(interaction) {
 
       const updated = buildShotsLobbyContainer(
         lobby,
-        '🎲 โฮสต์สุ่มใส่ยาพิษครบ 3 แก้วแล้ว กดปุ่ม **🍸 เสิร์ฟค็อกเทล** เพื่อเริ่มเกมได้เลย!'
+        '🎲 โฮสต์สุ่มใส่ยาพิษครบ 3 แก้วแล้ว กดปุ่ม **🍸 เสิร์ฟแก้ว** เพื่อเริ่มเกมได้เลย!'
       );
       return interaction.update({ components: [updated], flags: [MessageFlags.IsComponentsV2] });
     }
@@ -737,7 +737,7 @@ export async function handleGambleInteraction(interaction) {
       }
 
       lobby.status = 'playing';
-      lobby.turnIndex = randInt(0, 1); // สุ่มผู้เล่นที่ได้หยิบแก้วก่อน
+      lobby.turnIndex = randInt(0, 1);
 
       const serveContainer = buildShotsLobbyContainer(
         lobby,
@@ -795,7 +795,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.update({ components: [endContainer], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // กรณีแก้วปลอดภัย -> สลับคิวให้อีกคนเลือกต่อ
       lobby.turnIndex = (lobby.turnIndex + 1) % 2;
       const safeContainer = buildShotsLobbyContainer(
         lobby,
@@ -833,7 +832,7 @@ export async function handleGambleInteraction(interaction) {
     }
 
     // ========================================================================
-    // โหมด RUSSIAN ROULETTE MULTIPLAYER (สุ่มช่องกระสุนจริง)
+    // โหมด RUSSIAN ROULETTE MULTIPLAYER
     // ========================================================================
     if (interaction.customId === 'gamble_mrr_create') {
       const gCfg = getGameConfig(config, 'russian');
@@ -1070,9 +1069,6 @@ export async function handleGambleInteraction(interaction) {
       );
     };
 
-    // ========================================================================
-    // 1. เริ่มเกมหลัก (สุ่มจริงทุกเกม ไม่มีล็อกผลตามปุ่ม)
-    // ========================================================================
     if (interaction.customId === 'gamble_btn_start') {
       if (!(await deductBet())) {
         return interaction.reply({
@@ -1081,7 +1077,6 @@ export async function handleGambleInteraction(interaction) {
         });
       }
 
-      // SLOT MACHINE: สุ่มจริงทีละวงล้อแยกกัน (3 ช่อง)
       if (session.selectedGame === 'slot') {
         const symbols = ['🍒', '🍋', '🍇', '🔔', '💎', '7️⃣'];
         const s1 = symbols[randInt(0, symbols.length - 1)];
@@ -1106,7 +1101,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // BLACKJACK: สับสำรับไพ่ 52 ใบจริงและแจกตามลำดับ
       if (session.selectedGame === 'blackjack') {
         const deck = createShuffledDeck();
         const pCards = [deck.pop(), deck.pop()];
@@ -1116,7 +1110,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // RUSSIAN ROULETTE (เล่นคนเดียว): บรรจุกระสุน 1 นัดลงใน 6 ช่องแบบสุ่มตำแหน่งจริงตั้งแต่เริ่มเกม
       if (session.selectedGame === 'russian') {
         const bulletPos = randInt(0, 5);
         session.activeRound = { type: 'russian', bet, shots: 0, bulletPos };
@@ -1127,7 +1120,6 @@ export async function handleGambleInteraction(interaction) {
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      // LOWER OR HIGHER: สับสำรับไพ่ 52 ใบจริง
       if (session.selectedGame === 'hilow') {
         const deck = createShuffledDeck();
         const firstCard = deck.pop();
@@ -1137,9 +1129,6 @@ export async function handleGambleInteraction(interaction) {
       }
     }
 
-    // ========================================================================
-    // 2. BLACKJACK (จั่วและเล่นตามสำรับไพ่จริง)
-    // ========================================================================
     if (interaction.customId === 'gamble_bj_hit' && session.activeRound?.type === 'blackjack') {
       const round = session.activeRound;
       round.playerCards.push(round.deck.pop());
@@ -1163,7 +1152,6 @@ export async function handleGambleInteraction(interaction) {
       const round = session.activeRound;
       const pScore = calcBjScore(round.playerCards);
 
-      // เจ้ามือจั่วไพ่จริงจากสำรับจนกว่าแต้มจะถึง 17 (กฎมาตรฐานคาสิโน)
       const dCards = [...round.dealerCards];
       while (calcBjScore(dCards) < 17) {
         dCards.push(round.deck.pop());
@@ -1191,9 +1179,6 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ========================================================================
-    // 3. RUSSIAN ROULETTE (เช็กตำแหน่งกระสุนจริงในลูกโม่)
-    // ========================================================================
     if (interaction.customId === 'gamble_rr_shoot' && session.activeRound?.type === 'russian') {
       const round = session.activeRound;
       const currentChamber = round.shots;
@@ -1241,9 +1226,6 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ========================================================================
-    // 4. LOWER OR HIGHER (จั่วไพ่ใบจริงจากสำรับ)
-    // ========================================================================
     if (['gamble_hl_high', 'gamble_hl_low'].includes(interaction.customId) && session.activeRound?.type === 'hilow') {
       const round = session.activeRound;
       const guessHigh = interaction.customId === 'gamble_hl_high';
@@ -1269,9 +1251,6 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ========================================================================
-    // 5. ROULETTE (สุ่มช่องวงล้อ 0 - 36 จริง ไม่ขึ้นกับปุ่มที่กด!)
-    // ========================================================================
     if (interaction.customId.startsWith('gamble_play_roulette_')) {
       if (!(await deductBet())) {
         return interaction.reply({
@@ -1281,8 +1260,6 @@ export async function handleGambleInteraction(interaction) {
       }
 
       const choice = interaction.customId.replace('gamble_play_roulette_', '');
-
-      // สุ่มเลขจริง 0 - 36 (0 = เขียว, 1-18 = แดง, 19-36 = ดำ -> โอกาสแดง 18/37, ดำ 18/37, เขียว 1/37)
       const spunNumber = randInt(0, 36);
       let resultColor = 'green';
       if (spunNumber >= 1 && spunNumber <= 18) resultColor = 'red';
@@ -1306,9 +1283,6 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ========================================================================
-    // 6. RACE (สุ่มม้าเข้าเส้นชัยจาก 4 ตัวอย่างยุติธรรม)
-    // ========================================================================
     if (interaction.customId.startsWith('gamble_play_race_')) {
       if (!(await deductBet())) {
         return interaction.reply({

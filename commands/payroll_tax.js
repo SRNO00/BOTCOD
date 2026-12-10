@@ -14,30 +14,12 @@ import Character from '../models/Character.js';
 import CharacterWallet from '../models/CharacterWallet.js';
 import { CharacterPayroll, TaxReceipt } from '../models/PayrollAndTax.js';
 import { getActiveCharacter } from './char.js';
-
-const MONTH_NAMES_EN = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
+import { getRoleplayDateTime } from '../utils/rpTime.js';
 
 function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-export function getThaiDateParts() {
-  const th = new Date(Date.now() + 7 * 60 * 60 * 1000);
-  const year = th.getUTCFullYear();
-  const month = th.getUTCMonth() + 1;
-  const day = th.getUTCDate();
-  const hour = th.getUTCHours();
-  const minute = th.getUTCMinutes();
-  const monthKey = `${year}-${pad2(month)}`;
-  const cycleLabel = `${MONTH_NAMES_EN[month - 1]} ${year}`;
-  const fullDateText = `${pad2(day)}/${pad2(month)}/${year} เวลา ${pad2(hour)}:${pad2(minute)} น.`;
-  return { year, month, day, hour, minute, monthKey, cycleLabel, fullDateText };
-}
-
-// คำนวณภาษีเงินได้บุคคลธรรมดาแบบขั้นบันได (ตรงตามตารางในภาพ: 25,000 -> ภาษี 1,050)
 export function calculateProgressivePersonalTax(income, brackets) {
   if (!income || income <= 0) return 0;
   const sorted = [...brackets].sort((a, b) => a.min - b.min);
@@ -54,9 +36,8 @@ export function calculateProgressivePersonalTax(income, brackets) {
   return Math.floor(totalTax);
 }
 
-// สร้างรหัสใบเสร็จภาษี เช่น TAX-202612-001
 async function generateTaxTransactionId(guildId, year, month) {
-  const prefix = `TAX-${year}${pad2(month)}`;
+  const prefix = `TAX-Y${year}M${pad2(month)}`;
   const count = await TaxReceipt.countDocuments({
     guildId,
     transactionId: { $regex: `^${prefix}` },
@@ -64,7 +45,6 @@ async function generateTaxTransactionId(guildId, year, month) {
   return `${prefix}-${String(count + 1).padStart(3, '0')}`;
 }
 
-// สร้างการ์ดใบแจ้งรายการหักภาษี (Government Tax System)
 export function buildTaxNoticeContainer(receipt, charName, userId, currencyIcon, currencyName) {
   const titleMap = {
     personal: 'ใบแจ้งรายการหักภาษีเงินได้ประจำเดือน',
@@ -88,21 +68,56 @@ export function buildTaxNoticeContainer(receipt, charName, userId, currencyIcon,
     `### 🏛️ Government Tax System — ✅ ชำระแล้ว\n` +
     `**${titleMap[receipt.taxType]}**\n` +
     `• **ผู้เสียภาษี:** **${charName}** (<@${userId}>)\n` +
-    `• **รอบภาษี:** ${receipt.cycleLabel}\n\n` +
+    `• **รอบภาษี (ตามเวลาโรล):** ${receipt.cycleLabel}\n\n` +
     `📋 **รายละเอียดรายการ**\n` +
     `• **${grossLabelMap[receipt.taxType]}:** ${currencyIcon} \`${receipt.grossAmount.toLocaleString()}\` ${currencyName}\n` +
     `• **${taxLabelMap[receipt.taxType]}:** ${currencyIcon} \`-${receipt.taxAmount.toLocaleString()}\` ${currencyName}\n` +
     `• **เงินสุทธิ:** ${currencyIcon} **\`${receipt.netAmount.toLocaleString()}\`** ${currencyName}\n\n` +
     `• **สถานะการชำระ:** สำเร็จ\n` +
     `• **Transaction ID:** \`${receipt.transactionId}\`\n` +
-    `-# เงินภาษีถูกนำส่งเข้าสู่คลังรัฐบาลแล้ว`;
+    `-# เงินภาษีถูกนำส่งเข้าสู่คลังรัฐบาล / ยศผู้รับภาษีเรียบร้อยแล้ว`;
 
   return new ContainerBuilder()
     .setAccentColor(0x10b981)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(content));
 }
 
-// ส่งใบแจ้งภาษีไปยังห้อง Log ภาษี และ DM ผู้เล่น (ถ้าเปิดรับ DM)
+// โอนเงินภาษีที่หักได้ไปยังผู้ที่ถือ "ยศรับเงินภาษี (taxCollectorRoleId)" และเข้าคลังรัฐบาล
+async function transferCollectedTaxToRole(client, guildId, config, taxAmount) {
+  if (!taxAmount || taxAmount <= 0) return;
+
+  await GuildConfig.findOneAndUpdate(
+    { guildId },
+    { $inc: { 'taxAndPayrollSettings.treasuryBalance': taxAmount } }
+  );
+
+  const collectorRoleId = config?.taxAndPayrollSettings?.taxCollectorRoleId;
+  if (!collectorRoleId || !client) return;
+
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return;
+
+  await guild.members.fetch().catch(() => null);
+  const role = guild.roles.cache.get(collectorRoleId);
+  if (!role || role.members.size === 0) return;
+
+  // แบ่งโอนเงินภาษีเข้ากระเป๋าตัวละครหลักของผู้ถือยศรับเงินภาษี (หากมีหลายคนหารเท่ากัน)
+  const collectors = Array.from(role.members.values());
+  const sharePerCollector = Math.floor(taxAmount / collectors.length);
+  if (sharePerCollector <= 0) return;
+
+  for (const member of collectors) {
+    const collectorChar = await getActiveCharacter(guildId, member.id, member).catch(() => null);
+    if (collectorChar) {
+      await CharacterWallet.findOneAndUpdate(
+        { characterId: collectorChar._id, guildId },
+        { $inc: { balance: sharePerCollector }, $setOnInsert: { userId: member.id } },
+        { upsert: true }
+      ).catch(() => {});
+    }
+  }
+}
+
 async function dispatchTaxNotice(client, guildId, config, receipt, charName, userId) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
@@ -120,11 +135,26 @@ async function dispatchTaxNotice(client, guildId, config, receipt, charName, use
   }
 }
 
-// ฟังก์ชันคำนวณและหักภาษีสินค้าฟุ่มเฟือยตอนซื้อสินค้า (เรียกใช้ใน shop.js)
+// ตรวจสอบว่าผู้ใช้มียศสตาฟหรือไม่ (คนที่มียศสตาฟจะไม่ถูกเก็บภาษีทุกประเภท)
+async function hasStaffRole(client, guildId, config, userId) {
+  if (!config?.staffRoleId || !client) return false;
+  const guild = await client.guilds.fetch(guildId).catch(() => null);
+  if (!guild) return false;
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (!member) return false;
+  return member.roles.cache.has(config.staffRoleId);
+}
+
+// หักภาษีสินค้าฟุ่มเฟือยตอนซื้อสินค้า (ยกเว้นสตาฟ + โอนเข้ายศรับภาษี + อิงเวลาโรล)
 export async function processLuxuryPurchaseTax(client, guildId, character, userId, itemName, baseTotalPrice) {
   const config = await GuildConfig.findOne({ guildId });
   const taxSettings = config?.taxAndPayrollSettings;
   if (!taxSettings?.taxEnabled) return { taxAmount: 0, receipt: null };
+
+  // ไม่เก็บภาษีจากคนที่มียศสตาฟ
+  if (await hasStaffRole(client, guildId, config, userId)) {
+    return { taxAmount: 0, receipt: null };
+  }
 
   const payroll = await CharacterPayroll.findOne({ guildId, characterId: character._id });
   if (payroll?.taxExempt) return { taxAmount: 0, receipt: null };
@@ -133,8 +163,8 @@ export async function processLuxuryPurchaseTax(client, guildId, character, userI
   const taxAmount = Math.floor((baseTotalPrice * rate) / 100);
   if (taxAmount <= 0) return { taxAmount: 0, receipt: null };
 
-  const { year, month, cycleLabel } = getThaiDateParts();
-  const transactionId = await generateTaxTransactionId(guildId, year, month);
+  const rp = getRoleplayDateTime(config);
+  const transactionId = await generateTaxTransactionId(guildId, rp.year, rp.month);
 
   const receipt = await TaxReceipt.create({
     guildId,
@@ -142,29 +172,24 @@ export async function processLuxuryPurchaseTax(client, guildId, character, userI
     userId,
     transactionId,
     taxType: 'luxury',
-    cycleLabel,
+    cycleLabel: `เดือน ${rp.month} ปีที่ ${rp.year}`,
     grossAmount: baseTotalPrice,
     taxAmount,
     netAmount: baseTotalPrice + taxAmount,
     itemOrOrgName: itemName,
   });
 
-  await GuildConfig.findOneAndUpdate(
-    { guildId },
-    { $inc: { 'taxAndPayrollSettings.treasuryBalance': taxAmount } }
-  );
-
+  await transferCollectedTaxToRole(client, guildId, config, taxAmount);
   await dispatchTaxNotice(client, guildId, config, receipt, character.name, userId);
   return { taxAmount, receipt };
 }
 
 // ============================================================================
-// ระบบรันจ่ายเงินเดือนอัตโนมัติ + หักภาษีเงินได้ + หักภาษีธุรกิจวันที่ 30
+// ระบบจ่ายเงินเดือนและหักภาษีอัตโนมัติ (อิงวันเวลาตามในโรลทั้งหมด)
 // ============================================================================
 export async function runAutomatedPayrollAndTax(client, targetGuildId = null, forceMode = null) {
   const query = targetGuildId ? { guildId: targetGuildId } : {};
   const configs = await GuildConfig.find(query);
-  const { year, month, day, monthKey, cycleLabel, fullDateText } = getThaiDateParts();
 
   let summary = { paidCount: 0, businessTaxCount: 0 };
 
@@ -173,6 +198,10 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
     const taxCfg = config.taxAndPayrollSettings || {};
     const taxEnabled = taxCfg.taxEnabled !== false;
     const payrollDay = taxCfg.payrollDay || 25;
+
+    // ดึงวัน/เดือน/ปี ตามเวลาในโรล
+    const rp = getRoleplayDateTime(config);
+    const cycleLabel = `เดือน ${rp.month} ปีที่ ${rp.year}`;
 
     const approvedChars = await Character.find({ guildId, status: 'approved' });
 
@@ -190,14 +219,16 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
         });
       }
 
-      // 1. จ่ายเงินเดือน / บำนาญ + หักภาษีเงินได้บุคคลธรรมดาในวันจ่ายเงินเดือน
-      const isPayrollDue = forceMode === 'payroll' || (day >= payrollDay && payroll.lastPaidMonthKey !== monthKey);
-      if (isPayrollDue && payroll.monthlySalary > 0 && payroll.lastPaidMonthKey !== monthKey) {
+      const userIsStaff = await hasStaffRole(client, guildId, config, char.userId);
+
+      // 1. จ่ายเงินเดือน / บำนาญ ตามวันเวลาในโรล
+      const isPayrollDue = forceMode === 'payroll' || (rp.day >= payrollDay && payroll.lastPaidMonthKey !== rp.monthKey);
+      if (isPayrollDue && payroll.monthlySalary > 0 && (forceMode === 'payroll' || payroll.lastPaidMonthKey !== rp.monthKey)) {
         const grossSalary = payroll.monthlySalary;
         let taxAmount = 0;
 
-        // คิดภาษีเงินได้สำหรับบุคคลธรรมดา (หรือผู้ที่ไม่อยู่ในหมวดยกเว้นภาษี)
-        if (taxEnabled && !payroll.taxExempt && payroll.accountType !== 'business') {
+        // ไม่เก็บภาษีจากคนที่มียศสตาฟ
+        if (taxEnabled && !userIsStaff && !payroll.taxExempt && payroll.accountType !== 'business') {
           taxAmount = calculateProgressivePersonalTax(grossSalary, taxCfg.personalTaxBrackets || []);
         }
 
@@ -209,13 +240,13 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
           { upsert: true }
         );
 
-        payroll.lastPaidMonthKey = monthKey;
-        payroll.lastPaidDateText = fullDateText;
+        payroll.lastPaidMonthKey = rp.monthKey;
+        payroll.lastPaidDateText = rp.fullText;
         await payroll.save();
         summary.paidCount += 1;
 
         if (taxAmount > 0) {
-          const transactionId = await generateTaxTransactionId(guildId, year, month);
+          const transactionId = await generateTaxTransactionId(guildId, rp.year, rp.month);
           const receipt = await TaxReceipt.create({
             guildId,
             characterId: char._id,
@@ -229,31 +260,28 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
             itemOrOrgName: payroll.businessOrOrgName,
           });
 
-          await GuildConfig.findOneAndUpdate(
-            { guildId },
-            { $inc: { 'taxAndPayrollSettings.treasuryBalance': taxAmount } }
-          );
-
+          await transferCollectedTaxToRole(client, guildId, config, taxAmount);
           await dispatchTaxNotice(client, guildId, config, receipt, char.name, char.userId);
         }
       }
 
-      // 2. หักภาษีธุรกิจอัตโนมัติทุกวันที่ 30 (คิดจากกำไรสุทธิ ไม่ใช่รายรับทั้งหมด)
-      const isBusinessTaxDue = forceMode === 'business_tax' || (day >= 30 && payroll.lastBusinessTaxMonthKey !== monthKey);
+      // 2. หักภาษีธุรกิจอัตโนมัติทุกวันที่ 30 ตามวันเวลาในโรล (ยกเว้นคนที่มียศสตาฟ)
+      const isBusinessTaxDue = forceMode === 'business_tax' || (rp.day >= 30 && payroll.lastBusinessTaxMonthKey !== rp.monthKey);
       if (
         isBusinessTaxDue &&
         taxEnabled &&
+        !userIsStaff &&
         !payroll.taxExempt &&
         payroll.accountType === 'business' &&
-        payroll.lastBusinessTaxMonthKey !== monthKey
+        (forceMode === 'business_tax' || payroll.lastBusinessTaxMonthKey !== rp.monthKey)
       ) {
         const profit = Math.max(0, payroll.monthlyNetProfit || 0);
         const tierRates = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
         const rate = tierRates[payroll.businessTier] ?? 3;
         const taxAmount = Math.floor((profit * rate) / 100);
 
-        payroll.lastBusinessTaxMonthKey = monthKey;
-        payroll.monthlyNetProfit = 0; // รีเซ็ตกำไรสุทธิรอบเดือนหลังคำนวณภาษี
+        payroll.lastBusinessTaxMonthKey = rp.monthKey;
+        payroll.monthlyNetProfit = 0;
         await payroll.save();
 
         if (taxAmount > 0) {
@@ -266,7 +294,7 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
             await wallet.save();
           }
 
-          const transactionId = await generateTaxTransactionId(guildId, year, month);
+          const transactionId = await generateTaxTransactionId(guildId, rp.year, rp.month);
           const receipt = await TaxReceipt.create({
             guildId,
             characterId: char._id,
@@ -280,11 +308,7 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
             itemOrOrgName: payroll.businessOrOrgName,
           });
 
-          await GuildConfig.findOneAndUpdate(
-            { guildId },
-            { $inc: { 'taxAndPayrollSettings.treasuryBalance': actualDeduct } }
-          );
-
+          await transferCollectedTaxToRole(client, guildId, config, actualDeduct);
           await dispatchTaxNotice(client, guildId, config, receipt, char.name, char.userId);
           summary.businessTaxCount += 1;
         }
@@ -295,9 +319,6 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
   return summary;
 }
 
-// ============================================================================
-// แผงตรวจสอบข้อมูลเงินเดือนและภาษีของตัวละคร (/เงินเดือน)
-// ============================================================================
 export async function buildPayrollPanel(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
@@ -305,6 +326,8 @@ export async function buildPayrollPanel(interaction) {
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
   const taxCfg = config?.taxAndPayrollSettings || {};
+  const rp = getRoleplayDateTime(config);
+  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
 
   const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   let payroll = await CharacterPayroll.findOne({ guildId, characterId: activeChar._id });
@@ -339,12 +362,17 @@ export async function buildPayrollPanel(interaction) {
         .join('\n')
     : '*ยังไม่มีประวัติการถูกหักภาษี*';
 
-  const taxStatusBanner = taxCfg.taxEnabled !== false
-    ? `🟢 **เปิดจัดเก็บภาษีอัตโนมัติ** *(จ่ายเงินเดือนทุกวันที่ ${taxCfg.payrollDay || 25} | ภาษีธุรกิจทุกวันที่ 30)*`
+  let taxStatusBanner = taxCfg.taxEnabled !== false
+    ? `🟢 **เปิดจัดเก็บภาษีอัตโนมัติ** *(จ่ายเงินเดือนวันที่ ${taxCfg.payrollDay || 25} | ภาษีธุรกิจวันที่ 30 ตามเวลาในโรล)*`
     : '🔴 **ปิดการจัดเก็บภาษีชั่วคราว (สตาฟปิดระบบภาษี)**';
+
+  if (isStaff) {
+    taxStatusBanner += `\n🛡️ **สถานะของคุณ:** มียศสตาฟ *(ได้รับการยกเว้นภาษีทุกประเภทอัตโนมัติ)*`;
+  }
 
   const content =
     `### 💼 ข้อมูลเงินเดือนและภาษีประจำตัวละคร\n` +
+    `🕰️ **วันเวลาปัจจุบันในโรล:** ${rp.fullText}\n` +
     `🎭 **ผู้รับเงิน / ผู้เสียภาษี:** **${activeChar.name}** *(แยกบัญชีตามตัวละคร)*\n` +
     `🏛️ **สถานะระบบภาษี:** ${taxStatusBanner}\n\n` +
     `📋 **รายละเอียดตำแหน่งและรายได้**\n` +
@@ -354,7 +382,7 @@ export async function buildPayrollPanel(interaction) {
     (payroll.accountType === 'business'
       ? `• **กำไรสุทธิสะสมรอบเดือนนี้:** ${currencyIcon} \`${(payroll.monthlyNetProfit || 0).toLocaleString()}\` ${currencyName}\n`
       : '') +
-    `• **วันที่รับเงินล่าสุด:** \`${payroll.lastPaidDateText}\`\n\n` +
+    `• **วันที่รับเงินล่าสุด (ตามเวลาในโรล):** \`${payroll.lastPaidDateText}\`\n\n` +
     `🧾 **ประวัติใบแจ้งหักภาษีล่าสุด (5 รายการ)**\n${receiptLines}`;
 
   const container = new ContainerBuilder()
@@ -398,8 +426,8 @@ export async function handlePayrollInteraction(interaction) {
     return interaction.reply({
       content:
         `### 📊 ตารางอัตราภาษีของเซิร์ฟเวอร์\n` +
-        `**1. ภาษีเงินได้บุคคลธรรมดา (หักวันจ่ายเงินเดือนวันที่ ${taxCfg.payrollDay || 25})**\n${bracketLines}\n\n` +
-        `**2. ภาษีธุรกิจ (หักทุกวันที่ 30 จากกำไรสุทธิ)**\n` +
+        `**1. ภาษีเงินได้บุคคลธรรมดา (หักวันจ่ายเงินเดือนวันที่ ${taxCfg.payrollDay || 25} ในโรล)**\n${bracketLines}\n\n` +
+        `**2. ภาษีธุรกิจ (หักทุกวันที่ 30 ในโรล จากกำไรสุทธิ)**\n` +
         `• ขนาดเล็ก: **\`${biz.small}%\`** | ขนาดกลาง: **\`${biz.medium}%\`** | ขนาดใหญ่: **\`${biz.large}%\`**\n\n` +
         `**3. ภาษีสินค้าฟุ่มเฟือย (หักตอนซื้อสินค้าฟุ่มเฟือยในร้านค้า)**\n` +
         `• อัตราภาษีสินค้าฟุ่มเฟือย: **\`${taxCfg.luxuryTaxRate ?? 10}%\`**`,

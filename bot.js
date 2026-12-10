@@ -266,6 +266,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }).catch(() => {});
     }
   }
+  const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+});
 });
 
 client.login(TOKEN);

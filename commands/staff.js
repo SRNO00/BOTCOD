@@ -8,6 +8,7 @@ import {
   ActionRowBuilder,
   StringSelectMenuBuilder,
   UserSelectMenuBuilder,
+  RoleSelectMenuBuilder,
   ChannelSelectMenuBuilder,
   ChannelType,
   ButtonBuilder,
@@ -94,7 +95,6 @@ export async function buildStaffPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  // 1. เลือกผู้เล่นเป้าหมาย
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
@@ -105,7 +105,6 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 2. เลือกไอเท็มในหน้านี้
   if (pageItems.length > 0) {
     container.addActionRowComponents(
       new ActionRowBuilder().addComponents(
@@ -124,7 +123,6 @@ export async function buildStaffPanel(interaction) {
     );
   }
 
-  // 3. แถวเปลี่ยนหน้า + รีเฟรช + ตั้งนาฬิกาโรล + ตั้งค่าเกมพนัน
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -152,7 +150,6 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 4. แถวจัดการโปรไฟล์และลบตัวละครผู้เล่น
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -178,7 +175,6 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 5. แถวจัดการไอเท็มและร้านค้า
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -208,7 +204,6 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 6. แถวจัดการเงิน, เสกไอเท็ม และตั้งค่าเงินเดือน/ภาษี
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -235,7 +230,6 @@ export async function buildStaffPanel(interaction) {
     )
   );
 
-  // 7. แถวดูบัญชีภาพรวม + ตั้งค่าระบบหวย & สัตว์เลี้ยง
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -290,7 +284,20 @@ export async function handleStaffInteraction(interaction) {
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
   }
 
-  // เลือกห้องส่งใบแจ้งรายการหักภาษี (Government Tax System)
+  // เลือกยศที่จะได้รับเงินภาษีที่หักได้ทั้งหมด
+  if (interaction.isRoleSelectMenu() && interaction.customId === 'staff_tax_collector_role_select') {
+    const roleId = interaction.values[0];
+    await GuildConfig.findOneAndUpdate(
+      { guildId },
+      { $set: { 'taxAndPayrollSettings.taxCollectorRoleId': roleId } }
+    );
+    return interaction.update({
+      content: `✅ ตั้งค่า **ยศรับเงินภาษี** เป็น <@&${roleId}> เรียบร้อยแล้ว! *(เงินภาษีที่หักได้ทั้งหมดจะถูกส่งเข้ากระเป๋าตัวละครของผู้ถือยศนี้)*`,
+      components: [],
+    });
+  }
+
+  // เลือกห้องส่งใบแจ้งรายการหักภาษี
   if (interaction.isChannelSelectMenu() && interaction.customId === 'staff_tax_log_channel_select') {
     const channelId = interaction.values[0];
     await GuildConfig.findOneAndUpdate(
@@ -303,7 +310,7 @@ export async function handleStaffInteraction(interaction) {
     });
   }
 
-  // เลือกตัวละครของผู้เล่นเป้าหมายเพื่อตั้งค่าเงินเดือน / ชื่อธุรกิจ / ประเภทภาษี
+  // เลือกตัวละครของผู้เล่นเป้าหมายเพื่อตั้งค่าเงินเดือน / ชื่อธุรกิจ (แก้ไข label ให้สั้นไม่เกิน 45 ตัวอักษร)
   if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_payroll_select_char:')) {
     const targetUserId = interaction.customId.replace('staff_payroll_select_char:', '');
     const charId = interaction.values[0];
@@ -328,20 +335,20 @@ export async function handleStaffInteraction(interaction) {
 
     const modal = new ModalBuilder()
       .setCustomId(`staff_modal:payroll_char:${char._id}:${targetUserId}`)
-      .setTitle(`💼 เงินเดือน/ธุรกิจ: ${char.name}`.slice(0, 45))
+      .setTitle(`💼 เงินเดือน: ${char.name}`.slice(0, 45))
       .addComponents(
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('org_name')
             .setLabel('ชื่อธุรกิจ / หน่วยงาน / ยศบำนาญ')
             .setStyle(TextInputStyle.Short)
-            .setValue(payroll.businessOrOrgName || 'บุคคลธรรมดา')
+            .setValue((payroll.businessOrOrgName || 'บุคคลธรรมดา').slice(0, 100))
             .setRequired(true)
         ),
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('account_type')
-            .setLabel('ประเภท: personal (บุคคล), business (ธุรกิจ), pension (บำนาญ)')
+            .setLabel('ประเภท: personal / business / pension')
             .setStyle(TextInputStyle.Short)
             .setValue(payroll.accountType || 'personal')
             .setRequired(true)
@@ -349,7 +356,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('business_tier')
-            .setLabel('ระดับธุรกิจ (ถ้าเป็นธุรกิจ): small, medium, large, none')
+            .setLabel('ระดับธุรกิจ: small / medium / large / none')
             .setStyle(TextInputStyle.Short)
             .setValue(payroll.businessTier || 'none')
             .setRequired(true)
@@ -357,7 +364,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('monthly_salary')
-            .setLabel(`เงินเดือน / เงินบำนาญต่อเดือน (${currencyName})`)
+            .setLabel('เงินเดือน / บำนาญต่อเดือน (ตัวเลข)')
             .setStyle(TextInputStyle.Short)
             .setValue(String(payroll.monthlySalary || 0))
             .setRequired(true)
@@ -365,7 +372,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('monthly_profit')
-            .setLabel('กำไรสุทธิธุรกิจเดือนนี้ (ใช้คิดภาษีธุรกิจวันที่ 30)')
+            .setLabel('กำไรสุทธิธุรกิจเดือนนี้ (คิดภาษีวันที่ 30)')
             .setStyle(TextInputStyle.Short)
             .setValue(String(payroll.monthlyNetProfit || 0))
             .setRequired(true)
@@ -374,7 +381,6 @@ export async function handleStaffInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  // เลือกสายพันธุ์สัตว์เลี้ยงเพื่อปรับราคา / เปิด-ปิดการขาย
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff_pet_species_select') {
     const speciesKey = interaction.values[0];
     const sp = PET_SPECIES.find((s) => s.key === speciesKey);
@@ -388,7 +394,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('species_price')
-            .setLabel(`ราคาขาย ${sp.name} (${currencyName})`)
+            .setLabel(`ราคาขาย ${sp.name} (ตัวเลข)`.slice(0, 45))
             .setStyle(TextInputStyle.Short)
             .setValue(String(currentPrice))
             .setRequired(true)
@@ -396,7 +402,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('species_enabled')
-            .setLabel('สถานะการขาย (พิมพ์ 1 = เปิดขาย, 0 = ปิดขาย)')
+            .setLabel('สถานะ (1 = เปิดขาย, 0 = ปิดขาย)')
             .setStyle(TextInputStyle.Short)
             .setValue(isDisabled ? '0' : '1')
             .setRequired(true)
@@ -405,7 +411,6 @@ export async function handleStaffInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  // ลบข้อความคำพูดสัตว์เลี้ยงที่เลือก
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff_pet_del_msg_select') {
     const idx = parseInt(interaction.values[0], 10);
     const pool = [...(config?.petSettings?.dialoguePool || [])];
@@ -420,7 +425,6 @@ export async function handleStaffInteraction(interaction) {
     return interaction.update({ content: '⚠️ ไม่พบข้อความที่เลือก', components: [] });
   }
 
-  // ขั้นที่ 1 ของการลบตัวละคร
   if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_select_delete_char:')) {
     const targetUserId = interaction.customId.replace('staff_select_delete_char:', '');
     const targetCharId = interaction.values[0];
@@ -454,7 +458,6 @@ export async function handleStaffInteraction(interaction) {
     });
   }
 
-  // เลือกเกมพนันที่จะปรับเรท/เงินขั้นต่ำ
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff_gamble_select') {
     const gameKey = interaction.values[0];
     const meta = GAME_META[gameKey];
@@ -467,7 +470,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('min_bet')
-            .setLabel(`เงินเดิมพันขั้นต่ำ (${currencyName})`)
+            .setLabel('เงินเดิมพันขั้นต่ำ (ตัวเลข)')
             .setStyle(TextInputStyle.Short)
             .setValue(String(gCfg.minBet))
             .setRequired(true)
@@ -483,7 +486,7 @@ export async function handleStaffInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('payout_mult')
-            .setLabel('ตัวคูณเงินรางวัลเมื่อชนะ (เช่น 2 = 2 เท่า)')
+            .setLabel('ตัวคูณเงินรางวัลเมื่อชนะ (เช่น 2)')
             .setStyle(TextInputStyle.Short)
             .setValue(String(gCfg.payoutMultiplier))
             .setRequired(true)
@@ -493,9 +496,6 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
-    // ========================================================================
-    // ตั้งค่าเงินเดือน & ธุรกิจ แยกตามตัวละครของผู้เล่นเป้าหมาย
-    // ========================================================================
     if (interaction.customId === 'staff_payroll_char_menu') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -510,7 +510,7 @@ export async function handleStaffInteraction(interaction) {
         .setPlaceholder('เลือกตัวละครที่ต้องการตั้งค่าเงินเดือน / ชื่อธุรกิจ / ประเภทภาษี...')
         .addOptions(
           chars.slice(0, 25).map((c) => ({
-            label: `${c.isActive ? '🟢' : '⚪'} ${c.name}`,
+            label: `${c.isActive ? '🟢' : '⚪'} ${c.name}`.slice(0, 100),
             description: `กดเพื่อตั้งชื่อธุรกิจ เงินเดือน และประเภทการเสียภาษีของ ${c.name}`.slice(0, 100),
             value: c._id.toString(),
           }))
@@ -523,9 +523,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // ========================================================================
-    // เมนูตั้งค่าระบบภาษี & สั่งจ่ายอัตโนมัติ
-    // ========================================================================
     if (interaction.customId === 'staff_tax_menu') {
       const taxCfg = config?.taxAndPayrollSettings || {};
       const taxEnabled = taxCfg.taxEnabled !== false;
@@ -534,19 +531,24 @@ export async function handleStaffInteraction(interaction) {
       const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
       const treasury = taxCfg.treasuryBalance || 0;
       const logChannelText = taxCfg.taxLogChannelId ? `<#${taxCfg.taxLogChannelId}>` : '*ยังไม่ได้กำหนด*';
+      const collectorRoleText = taxCfg.taxCollectorRoleId ? `<@&${taxCfg.taxCollectorRoleId}>` : '*ยังไม่ได้กำหนด (เก็บเข้าคลังรัฐบาลอย่างเดียว)*';
 
       const row1 = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('staff_tax_toggle_enable')
-          .setLabel(taxEnabled ? '🔴 ปิดระบบเก็บภาษีทั้งเซิร์ฟ' : '🟢 เปิดระบบเก็บภาษีทั้งเซิร์ฟ')
+          .setLabel(taxEnabled ? '🔴 ปิดระบบเก็บภาษี' : '🟢 เปิดระบบเก็บภาษี')
           .setStyle(taxEnabled ? ButtonStyle.Danger : ButtonStyle.Success),
         new ButtonBuilder()
           .setCustomId('staff_tax_edit_rates')
-          .setLabel('⚙️ ปรับวันจ่ายเงินเดือน & % ภาษี')
+          .setLabel('⚙️ ปรับวันจ่ายเงิน & % ภาษี')
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
+          .setCustomId('staff_tax_set_collector_role')
+          .setLabel('👑 เลือกยศรับเงินภาษี')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
           .setCustomId('staff_tax_set_channel')
-          .setLabel('📢 เลือกห้องส่งใบแจ้งภาษี')
+          .setLabel('📢 เลือกห้องใบแจ้งภาษี')
           .setStyle(ButtonStyle.Secondary)
       );
 
@@ -563,14 +565,29 @@ export async function handleStaffInteraction(interaction) {
 
       return interaction.reply({
         content:
-          `### 🏛️ Government Tax System & ระบบเงินเดือนอัตโนมัติ\n` +
-          `• **สถานะการเก็บภาษีในเซิร์ฟเวอร์:** ${taxEnabled ? '🟢 **เปิดใช้งาน**' : '🔴 **ปิดใช้งาน**'}\n` +
+          `### 🏛️ Government Tax System & ระบบเงินเดือนอัตโนมัติ *(อิงตามวันเวลาในโรล)*\n` +
+          `• **สถานะการเก็บภาษีในเซิร์ฟเวอร์:** ${taxEnabled ? '🟢 **เปิดใช้งาน** *(ยกเว้นผู้ถือยศสตาฟ)*' : '🔴 **ปิดใช้งาน**'}\n` +
+          `• **ยศรับเงินภาษีที่ถูกหัก:** ${collectorRoleText}\n` +
           `• **คลังรัฐบาล (ยอดภาษีสะสม):** ${currencyIcon} **\`${treasury.toLocaleString()}\`** ${currencyName}\n` +
-          `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** *(หักภาษีเงินได้บุคคลธรรมดาอัตโนมัติ)*\n` +
-          `• **ภาษีธุรกิจ (ทุกวันที่ 30):** ขนาดเล็ก \`${biz.small}%\` | ขนาดกลาง \`${biz.medium}%\` | ขนาดใหญ่ \`${biz.large}%\`\n` +
+          `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** ของเดือนในโรล *(หักภาษีเงินได้บุคคลธรรมดา)*\n` +
+          `• **ภาษีธุรกิจ (วันที่ 30 ในโรล):** ขนาดเล็ก \`${biz.small}%\` | ขนาดกลาง \`${biz.medium}%\` | ขนาดใหญ่ \`${biz.large}%\`\n` +
           `• **ภาษีสินค้าฟุ่มเฟือย (ตอนซื้อ):** \`${luxuryRate}%\`\n` +
           `• **ห้องส่งใบแจ้งหักภาษี:** ${logChannelText}`,
         components: [row1, row2],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_tax_set_collector_role') {
+      const select = new RoleSelectMenuBuilder()
+        .setCustomId('staff_tax_collector_role_select')
+        .setPlaceholder('เลือกยศที่จะได้รับเงินภาษีที่ถูกหักทั้งหมด...')
+        .setMinValues(1)
+        .setMaxValues(1);
+
+      return interaction.reply({
+        content: '👑 เลือก **ยศรับเงินภาษี** (เงินภาษีที่หักได้ทั้งหมดจะถูกโอนเข้ากระเป๋าตัวละครของผู้ถือยศนี้):',
+        components: [new ActionRowBuilder().addComponents(select)],
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -600,7 +617,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('payroll_day')
-              .setLabel('วันที่จ่ายเงินเดือนของทุกเดือน (1 - 28)')
+              .setLabel('วันที่จ่ายเงินเดือนในโรล (1 - 30)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(taxCfg.payrollDay || 25))
               .setRequired(true)
@@ -608,7 +625,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('luxury_rate')
-              .setLabel('อัตราภาษีสินค้าฟุ่มเฟือย % (หักตอนซื้อ)')
+              .setLabel('อัตราภาษีสินค้าฟุ่มเฟือย % (ตอนซื้อ)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(taxCfg.luxuryTaxRate ?? 10))
               .setRequired(true)
@@ -616,7 +633,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('biz_small')
-              .setLabel('ภาษีธุรกิจขนาดเล็ก % (หักวันที่ 30)')
+              .setLabel('ภาษีธุรกิจขนาดเล็ก % (วันที่ 30)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(biz.small ?? 3))
               .setRequired(true)
@@ -624,7 +641,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('biz_medium')
-              .setLabel('ภาษีธุรกิจขนาดกลาง % (หักวันที่ 30)')
+              .setLabel('ภาษีธุรกิจขนาดกลาง % (วันที่ 30)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(biz.medium ?? 5))
               .setRequired(true)
@@ -632,7 +649,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('biz_large')
-              .setLabel('ภาษีธุรกิจขนาดใหญ่ % (หักวันที่ 30)')
+              .setLabel('ภาษีธุรกิจขนาดใหญ่ % (วันที่ 30)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(biz.large ?? 8))
               .setRequired(true)
@@ -672,7 +689,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // สลับสถานะสินค้าฟุ่มเฟือยของไอเท็มที่เลือก
     if (interaction.customId === 'staff_item_luxury') {
       if (!state.selectedItemId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มก่อน', flags: [MessageFlags.Ephemeral] });
@@ -687,13 +703,10 @@ export async function handleStaffInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // ========================================================================
-    // เมนูตั้งค่าระบบหวย (/สตาฟ -> 🎟️ ตั้งค่าระบบหวย)
-    // ========================================================================
     if (interaction.customId === 'staff_lottery_menu') {
       const ticketPrice = config?.lotterySettings?.ticketPrice ?? 50;
       const prizeAmount = config?.lotterySettings?.prizeAmount ?? 2000;
-      const draw = await getOrCreateCurrentDraw(guildId);
+      const draw = await getOrCreateCurrentDraw(guildId, config);
 
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -708,8 +721,8 @@ export async function handleStaffInteraction(interaction) {
 
       return interaction.reply({
         content:
-          `### 🎟️ ตั้งค่าระบบหวย\n` +
-          `• **งวดปัจจุบัน:** ${draw.drawLabel} *(ออกอัตโนมัติทุกวันที่ 1 และ 16 เวลา 16:00 น.)*\n` +
+          `### 🎟️ ตั้งค่าระบบหวย *(อิงตามวันเวลาในโรล)*\n` +
+          `• **งวดปัจจุบัน:** ${draw.drawLabel}\n` +
           `• **ราคาซื้อใบละ:** ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName}\n` +
           `• **เงินรางวัลเมื่อถูกหวย:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}`,
         components: [row],
@@ -728,7 +741,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('ticket_price')
-              .setLabel(`ราคาซื้อใบลอตเตอรี่ต่อใบ (${currencyName})`)
+              .setLabel('ราคาซื้อใบลอตเตอรี่ต่อใบ (ตัวเลข)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(ticketPrice))
               .setRequired(true)
@@ -736,7 +749,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('prize_amount')
-              .setLabel(`จำนวนเงินรางวัลเมื่อถูกหวย (${currencyName})`)
+              .setLabel('จำนวนเงินรางวัลเมื่อถูกหวย (ตัวเลข)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(prizeAmount))
               .setRequired(true)
@@ -746,7 +759,7 @@ export async function handleStaffInteraction(interaction) {
     }
 
     if (interaction.customId === 'staff_lottery_force_draw') {
-      const draw = await getOrCreateCurrentDraw(guildId);
+      const draw = await getOrCreateCurrentDraw(guildId, config);
       const winNum = String(crypto.randomInt(0, 100)).padStart(2, '0');
       draw.winningNumber = winNum;
       draw.drawnAt = new Date();
@@ -758,9 +771,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // ========================================================================
-    // เมนูตั้งค่าระบบสัตว์เลี้ยง & คลังข้อความ
-    // ========================================================================
     if (interaction.customId === 'staff_pet_menu') {
       const defaultPrice = config?.petSettings?.defaultPrice ?? 500;
       const happyChance = config?.petSettings?.happyChance ?? 40;
@@ -791,7 +801,7 @@ export async function handleStaffInteraction(interaction) {
         .setPlaceholder('ปรับราคา / เปิด-ปิดการขายสัตว์เลี้ยง (ชุดที่ 1: แมว - ปู)...')
         .addOptions(
           PET_SPECIES.slice(0, 15).map((s) => ({
-            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`,
+            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`.slice(0, 100),
             description: (config?.petSettings?.disabledSpecies || []).includes(s.key) ? '🔴 ปิดขายอยู่' : '🟢 เปิดขายอยู่',
             value: s.key,
           }))
@@ -802,7 +812,7 @@ export async function handleStaffInteraction(interaction) {
         .setPlaceholder('ปรับราคา / เปิด-ปิดการขายสัตว์เลี้ยง (ชุดที่ 2: เต่า - อัลปากา)...')
         .addOptions(
           PET_SPECIES.slice(15).map((s) => ({
-            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`,
+            label: `${s.icon} ${s.name} — ${getPetPrice(config, s.key).toLocaleString()} ${currencyName}`.slice(0, 100),
             description: (config?.petSettings?.disabledSpecies || []).includes(s.key) ? '🔴 ปิดขายอยู่' : '🟢 เปิดขายอยู่',
             value: s.key,
           }))
@@ -834,7 +844,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('default_price')
-              .setLabel(`ราคาขายสัตว์เลี้ยงเริ่มต้น (${currencyName})`)
+              .setLabel('ราคาขายสัตว์เลี้ยงเริ่มต้น (ตัวเลข)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(defaultPrice))
               .setRequired(true)
@@ -842,7 +852,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('happy_chance')
-              .setLabel('โอกาส % ที่ลูบหัวแล้วพอใจและใบ้เลข (0 - 100)')
+              .setLabel('โอกาส % ที่ลูบหัวแล้วใบ้เลข (0 - 100)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(happyChance))
               .setRequired(true)
@@ -859,7 +869,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('speech_text')
-              .setLabel('ข้อความที่จะสุ่มแสดงเมื่อสัตว์เลี้ยงเฉยๆ/ไม่ใบ้เลข')
+              .setLabel('ข้อความที่จะสุ่มแสดงเมื่อสัตว์เลี้ยงเฉยๆ')
               .setStyle(TextInputStyle.Paragraph)
               .setPlaceholder('เช่น หันมามองตาแป๋วแล้วเดินไปนอนขดตัวในตะกร้า...')
               .setRequired(true)
@@ -891,9 +901,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // ========================================================================
-    // ปุ่มลบตัวละครผู้เล่น (ยืนยัน 2 ชั้น)
-    // ========================================================================
     if (interaction.customId === 'staff_btn_delete_char') {
       if (!state.targetUserId) {
         return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
@@ -1006,9 +1013,9 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('era_label')
-              .setLabel('วัน / เดือน / ปี / ยุคสมัยของโรล')
+              .setLabel('วันที่ / เดือน / ปี ของโรล')
               .setStyle(TextInputStyle.Short)
-              .setPlaceholder('เช่น วันที่ 15 เดือนแห่งไฟ ปีศักราชที่ 302')
+              .setPlaceholder('เช่น วันที่ 1 เดือน 1 ปีที่ 1')
               .setValue(config?.rpEraLabel || 'วันที่ 1 เดือน 1 ปีที่ 1')
               .setRequired(true)
           ),
@@ -1155,7 +1162,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('note_text')
-              .setLabel('ข้อความหมายเหตุ (สถานะบาดเจ็บ, ฉายา, บัฟ ฯลฯ)')
+              .setLabel('ข้อความหมายเหตุ (สถานะบาดเจ็บ, ฉายา, บัฟ)')
               .setStyle(TextInputStyle.Paragraph)
               .setValue(targetChar.note || 'ไม่มีหมายเหตุ')
               .setRequired(true)
@@ -1425,7 +1432,6 @@ export async function handleStaffInteraction(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
 
-    // บันทึกการตั้งค่าเงินเดือน / ธุรกิจของตัวละคร
     if (category === 'payroll_char') {
       const charId = mode;
       const targetUserId = param1;
@@ -1465,9 +1471,8 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // บันทึกอัตราภาษีและวันจ่ายเงินเดือน
     if (category === 'tax_cfg') {
-      const payrollDay = Math.min(28, Math.max(1, parseInt(interaction.fields.getTextInputValue('payroll_day'), 10) || 25));
+      const payrollDay = Math.min(30, Math.max(1, parseInt(interaction.fields.getTextInputValue('payroll_day'), 10) || 25));
       const luxuryTaxRate = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('luxury_rate')) || 0));
       const bizSmall = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('biz_small')) || 0));
       const bizMedium = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('biz_medium')) || 0));
@@ -1491,14 +1496,13 @@ export async function handleStaffInteraction(interaction) {
       return interaction.reply({
         content:
           `✅ อัปเดตการตั้งค่าระบบภาษีและวันจ่ายเงินเดือนเรียบร้อยแล้ว!\n` +
-          `• **วันจ่ายเงินเดือน:** ทุกวันที่ \`${payrollDay}\` ของเดือน\n` +
+          `• **วันจ่ายเงินเดือน:** ทุกวันที่ \`${payrollDay}\` ของเดือนในโรล\n` +
           `• **ภาษีสินค้าฟุ่มเฟือย:** \`${luxuryTaxRate}%\`\n` +
-          `• **ภาษีธุรกิจ (วันที่ 30):** ขนาดเล็ก \`${bizSmall}%\` | ขนาดกลาง \`${bizMedium}%\` | ขนาดใหญ่ \`${bizLarge}%\``,
+          `• **ภาษีธุรกิจ (วันที่ 30 ในโรล):** ขนาดเล็ก \`${bizSmall}%\` | ขนาดกลาง \`${bizMedium}%\` | ขนาดใหญ่ \`${bizLarge}%\``,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    // บันทึกการตั้งค่าระบบหวย
     if (category === 'lottery') {
       const ticketPrice = Math.max(1, parseInt(interaction.fields.getTextInputValue('ticket_price'), 10) || 50);
       const prizeAmount = Math.max(1, parseInt(interaction.fields.getTextInputValue('prize_amount'), 10) || 2000);
@@ -1522,7 +1526,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // บันทึกการตั้งค่าสัตว์เลี้ยงทั่วไป
     if (category === 'pet_general') {
       const defaultPrice = Math.max(0, parseInt(interaction.fields.getTextInputValue('default_price'), 10) || 500);
       const happyChance = Math.min(100, Math.max(0, parseInt(interaction.fields.getTextInputValue('happy_chance'), 10) || 40));
@@ -1546,7 +1549,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // บันทึกราคา/สถานะเปิดขายรายสายพันธุ์สัตว์เลี้ยง
     if (category === 'pet_species') {
       const speciesKey = mode;
       const sp = PET_SPECIES.find((s) => s.key === speciesKey);
@@ -1576,7 +1578,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // เพิ่มข้อความคำพูดสัตว์เลี้ยงลงคลัง
     if (category === 'pet_msg' && mode === 'add') {
       const speech = interaction.fields.getTextInputValue('speech_text').trim();
       if (!speech) {
@@ -1594,7 +1595,6 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
-    // บันทึกการตั้งค่าเกมพนัน
     if (category === 'gamble') {
       const gameKey = mode;
       const meta = GAME_META[gameKey];

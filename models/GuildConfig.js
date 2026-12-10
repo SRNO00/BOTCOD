@@ -12,8 +12,8 @@ const gameSettingSchema = new mongoose.Schema(
 const taxBracketSchema = new mongoose.Schema(
   {
     min: { type: Number, required: true },
-    max: { type: Number, default: null }, // null = ไม่จำกัดเพดาน
-    rate: { type: Number, required: true }, // เปอร์เซ็นต์ เช่น 3, 5, 8
+    max: { type: Number, default: null },
+    rate: { type: Number, required: true },
   },
   { _id: false }
 );
@@ -60,17 +60,17 @@ const guildConfigSchema = new mongoose.Schema({
       ],
     },
   },
-  // ตั้งค่าระบบเงินเดือนและระบบภาษีอัตโนมัติ
   taxAndPayrollSettings: {
-    taxEnabled: { type: Boolean, default: true }, // สตาฟเปิด/ปิดการเก็บภาษีทั้งเซิร์ฟเวอร์ได้
-    payrollDay: { type: Number, default: 25 }, // วันที่จ่ายเงินเดือนประจำเดือน (1-28)
-    taxLogChannelId: { type: String, default: null }, // ห้องส่งใบแจ้งรายการหักภาษี
-    treasuryBalance: { type: Number, default: 0 }, // คลังรัฐบาล (ยอดภาษีสะสม)
-    luxuryTaxRate: { type: Number, default: 10 }, // ภาษีสินค้าฟุ่มเฟือย (%) ตอนซื้อสินค้า
+    taxEnabled: { type: Boolean, default: true },
+    payrollDay: { type: Number, default: 25 },
+    taxLogChannelId: { type: String, default: null },
+    taxCollectorRoleId: { type: String, default: null }, // ยศที่จะได้รับเงินภาษีที่ถูกหักทั้งหมด
+    treasuryBalance: { type: Number, default: 0 },
+    luxuryTaxRate: { type: Number, default: 10 },
     businessTaxRates: {
-      small: { type: Number, default: 3 }, // ขนาดเล็ก 3%
-      medium: { type: Number, default: 5 }, // ขนาดกลาง 5%
-      large: { type: Number, default: 8 }, // ขนาดใหญ่ 8%
+      small: { type: Number, default: 3 },
+      medium: { type: Number, default: 5 },
+      large: { type: Number, default: 8 },
     },
     personalTaxBrackets: {
       type: [taxBracketSchema],
