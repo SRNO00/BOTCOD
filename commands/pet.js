@@ -55,7 +55,7 @@ export const PET_SPECIES = [
   { key: 'shrimp', icon: '🦐', name: 'กุ้ง' },
   { key: 'crab', icon: '🦀', name: 'ปู' },
   { key: 'turtle', icon: '🐢', name: 'เต่า' },
-  { key: 'jellyfish', icon: '🪼', name: 'แมงกะพรุน' },
+  { key: 'jellyfish', icon: '🐙', name: 'แมงกะพรุน' },
   { key: 'lizard', icon: '🦎', name: 'กิ้งก่า' },
   { key: 'frog', icon: '🐸', name: 'กบ' },
   { key: 'snake', icon: '🐍', name: 'งู' },
@@ -80,7 +80,7 @@ export function getPetPrice(config, speciesKey) {
   return typeof val === 'number' ? val : defaultPrice;
 }
 
-export async function buildPetPanel(interaction, bannerMsg = '') {
+export async function buildPetPanel(interaction, activeChar, bannerMsg = '') {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
   const config = await GuildConfig.findOne({ guildId });
@@ -88,7 +88,6 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
   const currencyIcon = config?.currencyIcon || '🪙';
   const todayKey = getTodayRealDateKey();
 
-  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
   const balance = wallet?.balance || 0;
 
@@ -175,8 +174,9 @@ export async function buildPetPanel(interaction, bannerMsg = '') {
         pageItems.map((s) => {
           const price = getPetPrice(config, s.key);
           return {
-            label: `${s.icon} ${s.name} — ${price.toLocaleString()} ${currencyName}`.slice(0, 100),
+            label: `${s.name} — ${price.toLocaleString()} ${currencyName}`.slice(0, 100),
             description: `กดเพื่อซื้อและตั้งชื่อ ${s.name}`.slice(0, 100),
+            emoji: s.icon,
             value: s.key,
           };
         })
@@ -223,7 +223,7 @@ export async function handlePetInteraction(interaction) {
 
     const modal = new ModalBuilder()
       .setCustomId(`pet_modal_buy:${speciesKey}`)
-      .setTitle(`🐾 ตั้งชื่อให้ ${sp.name}`.slice(0, 45))
+      .setTitle(`ตั้งชื่อให้ ${sp.name}`.slice(0, 45))
       .addComponents(
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
@@ -270,6 +270,7 @@ export async function handlePetInteraction(interaction) {
 
     const container = await buildPetPanel(
       interaction,
+      activeChar,
       `🎉 **รับเลี้ยง ${sp.icon} ${petName} (${sp.name}) เรียบร้อยแล้ว!** (จ่ายไป ${currencyIcon} \`${price.toLocaleString()}\` ${currencyName})`
     );
     return interaction.reply({
@@ -293,7 +294,7 @@ export async function handlePetInteraction(interaction) {
       return interaction.reply({ content: '⚠️ ไม่พบข้อมูลสัตว์เลี้ยงของคุณ', flags: [MessageFlags.Ephemeral] });
     }
 
-    const container = await buildPetPanel(interaction, `✏️ เปลี่ยนชื่อสัตว์เลี้ยงเป็น **${pet.petName}** เรียบร้อยแล้ว!`);
+    const container = await buildPetPanel(interaction, activeChar, `✏️ เปลี่ยนชื่อสัตว์เลี้ยงเป็น **${pet.petName}** เรียบร้อยแล้ว!`);
     return interaction.reply({
       components: [container],
       flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
@@ -303,13 +304,13 @@ export async function handlePetInteraction(interaction) {
   if (interaction.isButton()) {
     if (interaction.customId === 'pet_shop_prev') {
       petPageMap.set(userId, Math.max(0, (petPageMap.get(userId) || 0) - 1));
-      const container = await buildPetPanel(interaction);
+      const container = await buildPetPanel(interaction, activeChar);
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
     if (interaction.customId === 'pet_shop_next') {
       petPageMap.set(userId, (petPageMap.get(userId) || 0) + 1);
-      const container = await buildPetPanel(interaction);
+      const container = await buildPetPanel(interaction, activeChar);
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
@@ -319,7 +320,7 @@ export async function handlePetInteraction(interaction) {
 
       const modal = new ModalBuilder()
         .setCustomId('pet_modal_rename')
-        .setTitle('✏️ เปลี่ยนชื่อสัตว์เลี้ยง')
+        .setTitle('เปลี่ยนชื่อสัตว์เลี้ยง')
         .addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
@@ -335,7 +336,7 @@ export async function handlePetInteraction(interaction) {
 
     if (interaction.customId === 'pet_btn_release') {
       await CharacterPet.deleteOne({ guildId, characterId: activeChar._id });
-      const container = await buildPetPanel(interaction, '🌿 ปล่อยสัตว์เลี้ยงกลับสู่ธรรมชาติเรียบร้อยแล้ว');
+      const container = await buildPetPanel(interaction, activeChar, '🌿 ปล่อยสัตว์เลี้ยงกลับสู่ธรรมชาติเรียบร้อยแล้ว');
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
@@ -383,7 +384,7 @@ export async function handlePetInteraction(interaction) {
         pet.lastInteractionLog = logMsg;
         await pet.save();
 
-        const container = await buildPetPanel(interaction);
+        const container = await buildPetPanel(interaction, activeChar);
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       } else {
         const pool = config?.petSettings?.dialoguePool?.length
@@ -395,7 +396,7 @@ export async function handlePetInteraction(interaction) {
         pet.lastInteractionLog = logMsg;
         await pet.save();
 
-        const container = await buildPetPanel(interaction);
+        const container = await buildPetPanel(interaction, activeChar);
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
     }
@@ -434,7 +435,7 @@ export default {
       });
     }
 
-    const container = await buildPetPanel(interaction);
+    const container = await buildPetPanel(interaction, activeChar);
     return interaction.reply({
       components: [container],
       flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],

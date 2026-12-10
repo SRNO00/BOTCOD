@@ -26,13 +26,16 @@ import diceCommand, { handleDiceInteraction } from './commands/dice.js';
 import lotteryCommand, { handleLotteryInteraction } from './commands/lottery.js';
 import petCommand, { handlePetInteraction } from './commands/pet.js';
 import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } from './commands/payroll_tax.js';
+import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
 const TOKEN = process.env.DISCORD_TOKEN || process.env.TOKEN;
 const MONGO_URI = process.env.MONGO_URI;
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+const client = new Client({
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+});
 
 const pingCommand = {
   data: new SlashCommandBuilder().setName('เช็กบอท').setDescription('เช็กสถานะการตอบสนองของบอท'),
@@ -56,6 +59,10 @@ commands.set(diceCommand.data.name, diceCommand);
 commands.set(lotteryCommand.data.name, lotteryCommand);
 commands.set(petCommand.data.name, petCommand);
 commands.set(payrollCommand.data.name, payrollCommand);
+commands.set(menuCommand.data.name, menuCommand);
+
+// ผูกเข้า client.commands เพื่อให้ปุ่มใน /เมนูผู้เล่น เรียกใช้งานคำสั่งอื่นๆ ได้
+client.commands = commands;
 
 const selectedTargets = new Map();
 
@@ -90,6 +97,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
     if (interaction.isChatInputCommand()) {
       const command = commands.get(interaction.commandName);
       if (command) await command.execute(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('hub_btn_')) {
+      await handlePlayerMenuInteraction(interaction);
       return;
     }
 
@@ -266,9 +278,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }).catch(() => {});
     }
   }
-  const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
-});
 });
 
 client.login(TOKEN);

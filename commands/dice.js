@@ -10,142 +10,105 @@ import {
   ButtonStyle,
   MessageFlags,
 } from 'discord.js';
-import GuildConfig from '../models/GuildConfig.js';
-import { getActiveCharacter } from './char.js';
 
-function randInt(min, maxInclusive) {
-  return crypto.randomInt(min, maxInclusive + 1);
+function rollDie(sides) {
+  return crypto.randomInt(1, sides + 1);
 }
 
+// แปลงข้อความเช่น "2d20+5", "1d100", "d6-1", "3d8"
 function parseDiceNotation(rawInput) {
-  const cleaned = (rawInput || '1d20').replace(/\s+/g, '').toLowerCase();
-  const match = cleaned.match(/^(\d*)d(\d+)([+-]\d+)?$/);
+  const cleaned = String(rawInput || '1d20').replace(/\s+/g, '').toLowerCase();
+  const match = cleaned.match(/^(\d{0,2})d(\d{1,4})([+-]\d{1,4})?$/);
   if (!match) return null;
 
-  const count = match[1] ? parseInt(match[1], 10) : 1;
-  const sides = parseInt(match[2], 10);
-  const modifier = match[3] ? parseInt(match[3], 10) : 0;
+  const count = match[1] ? Number(match[1]) : 1;
+  const sides = Number(match[2]);
+  const modifier = match[3] ? Number(match[3]) : 0;
 
-  if (count < 1 || count > 100000 || !Number.isSafeInteger(count)) {
-    return { error: '❌ จำนวนลูกเต๋าต้องอยู่ระหว่าง `1` ถึง `100,000` ลูก' };
-  }
-  if (sides < 2 || !Number.isSafeInteger(sides)) {
-    return { error: '❌ จำนวนหน้าเต๋าต้องเป็นตัวเลขตั้งแต่ `2` ขึ้นไป' };
-  }
-  if (!Number.isSafeInteger(modifier)) {
-    return { error: '❌ ค่าบวก/ลบตัวเลขสูงเกินกว่าที่ระบบคำนวณได้' };
-  }
+  if (count < 1 || count > 25) return null;
+  if (sides < 2 || sides > 1000) return null;
 
-  const modStr = modifier > 0 ? `+${modifier}` : modifier < 0 ? `${modifier}` : '';
   return {
     count,
     sides,
     modifier,
-    formula: `${count}d${sides}${modStr}`,
+    normalized: `${count}d${sides}${modifier > 0 ? `+${modifier}` : modifier < 0 ? `${modifier}` : ''}`,
   };
 }
 
-function rollDice(parsed) {
+export function buildDiceContainer(user, parsed, displayName) {
   const rolls = [];
-  let sum = 0;
   for (let i = 0; i < parsed.count; i++) {
-    const val = randInt(1, parsed.sides);
-    if (rolls.length < 35) rolls.push(val);
-    sum += val;
-  }
-  const total = sum + parsed.modifier;
-  return { rolls, totalCount: parsed.count, sum, total };
-}
-
-function buildDiceResultContainer(charName, userId, parsed, result, reason = '') {
-  const { modifier, formula } = parsed;
-  const { rolls, totalCount, total } = result;
-
-  let rollsDetail = rolls.map((r) => `\`${r.toLocaleString()}\``).join(' + ');
-  if (totalCount > rolls.length) {
-    rollsDetail += ` + ... *(แสดง ${rolls.length} ลูกแรกจากทั้งหมด ${totalCount.toLocaleString()} ลูก)*`;
+    rolls.push(rollDie(parsed.sides));
   }
 
-  const modDetail = modifier > 0 ? ` + \`${modifier.toLocaleString()}\`` : modifier < 0 ? ` - \`${Math.abs(modifier).toLocaleString()}\`` : '';
-  const reasonLine = reason ? `\n📝 **การกระทำ / เหตุผล:** ${reason}` : '';
+  const sumRolls = rolls.reduce((a, b) => a + b, 0);
+  const total = sumRolls + parsed.modifier;
+
+  const isCritSuccess = parsed.count === 1 && parsed.sides === 20 && rolls[0] === 20;
+  const isCritFail = parsed.count === 1 && parsed.sides === 20 && rolls[0] === 1;
+
+  let accentColor = 0x6366f1;
+  let badge = '';
+  if (isCritSuccess) {
+    accentColor = 0x22c55e;
+    badge = ' ✨ **(CRITICAL SUCCESS!)**';
+  } else if (isCritFail) {
+    accentColor = 0xef4444;
+    badge = ' 💀 **(CRITICAL FAIL!)**';
+  }
+
+  const modText =
+    parsed.modifier > 0
+      ? ` + \`${parsed.modifier}\``
+      : parsed.modifier < 0
+      ? ` - \`${Math.abs(parsed.modifier)}\``
+      : '';
+
+  const rollDetail =
+    parsed.count > 1 || parsed.modifier !== 0
+      ? `• **ผลแต่ละลูก:** \`[${rolls.join(', ')}]\`${modText}\n`
+      : '';
 
   const content =
-    `### 🎲 ผลการทอยเต๋า — สูตร \`${formula}\`\n` +
-    `🎭 **ตัวละคร:** **${charName}** (<@${userId}>)${reasonLine}\n\n` +
-    `🎯 **ผลลัพธ์รวม:** **\`${total.toLocaleString()}\`**\n` +
-    `-# รายละเอียดลูกเต๋า: [ ${rollsDetail} ]${modDetail}`;
+    `### 🎲 ผลการทอยเต๋าของ ${displayName}\n` +
+    `• **รูปแบบเต๋า:** \`${parsed.normalized}\`\n` +
+    `${rollDetail}` +
+    `• **ผลลัพธ์สุทธิ:** **\`${total}\`**${badge}`;
 
-  // ป้องกัน customId เกิน 100 ตัวอักษรของ Discord
-  const safeFormulaId = `dice_reroll:${formula}`.slice(0, 95);
-  const safeLabel = `🔄 ทอย ${formula} ซ้ำ`.slice(0, 75);
+  const safeCustomId = `dice_reroll:${user.id}:${parsed.normalized}`;
 
-  const container = new ContainerBuilder()
-    .setAccentColor(0x3b82f6)
+  return new ContainerBuilder()
+    .setAccentColor(accentColor)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(content))
-    .addSeparatorComponents(
-      new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-    )
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
     .addActionRowComponents(
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
-          .setCustomId(safeFormulaId)
-          .setLabel(safeLabel)
-          .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-          .setCustomId('dice_reroll:1d6')
-          .setLabel('🎲 1d6')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId('dice_reroll:1d12')
-          .setLabel('🎲 1d12')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId('dice_reroll:1d20')
-          .setLabel('🎲 1d20')
-          .setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder()
-          .setCustomId('dice_reroll:1d100')
-          .setLabel('🎲 1d100')
+          .setCustomId(safeCustomId)
+          .setLabel(`🎲 ทอย ${parsed.normalized} อีกครั้ง`)
           .setStyle(ButtonStyle.Secondary)
       )
     );
-
-  return container;
 }
 
 export async function handleDiceInteraction(interaction) {
-  if (!interaction.isButton() || !interaction.customId.startsWith('dice_reroll:')) return;
+  if (!interaction.isButton()) return;
+  if (!interaction.customId.startsWith('dice_reroll:')) return;
 
-  const guildId = interaction.guild.id;
-  const userId = interaction.user.id;
-  const config = await GuildConfig.findOne({ guildId });
-
-  const isStaff = config?.staffRoleId && interaction.member.roles.cache.has(config.staffRoleId);
-  const isPlayer = config?.playerRoleId && interaction.member.roles.cache.has(config.playerRoleId);
-
-  if (!isStaff && !isPlayer) {
+  const [, ownerId, notation] = interaction.customId.split(':');
+  if (interaction.user.id !== ownerId) {
     return interaction.reply({
-      content: '🚫 เฉพาะผู้ที่มี **ยศผู้เล่น** หรือ **ยศสตาฟ** เท่านั้นที่ทอยเต๋าได้',
+      content: '⚠️ ปุ่มนี้สำหรับเจ้าของคำสั่งทอยเต๋าเท่านั้น (พิมพ์ `/ทอยเต๋า` เพื่อทอยของคุณเอง)',
       flags: [MessageFlags.Ephemeral],
     });
   }
 
-  const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
-  if (!activeChar) {
-    return interaction.reply({
-      content: '⚠️ กรุณาลงทะเบียนตัวละครด้วย `/ตัวละคร` ก่อนทอยเต๋า',
-      flags: [MessageFlags.Ephemeral],
-    });
-  }
+  const parsed = parseDiceNotation(notation);
+  if (!parsed) return;
 
-  const formula = interaction.customId.replace('dice_reroll:', '');
-  const parsed = parseDiceNotation(formula);
-  if (!parsed || parsed.error) {
-    return interaction.reply({ content: '❌ สูตรลูกเต๋าไม่ถูกต้อง', flags: [MessageFlags.Ephemeral] });
-  }
-
-  const result = rollDice(parsed);
-  const container = buildDiceResultContainer(activeChar.name, userId, parsed, result);
+  const displayName = interaction.member?.displayName || interaction.user.username;
+  const container = buildDiceContainer(interaction.user, parsed, displayName);
 
   return interaction.reply({
     components: [container],
@@ -156,70 +119,41 @@ export async function handleDiceInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('ทอยเต๋า')
-    .setDescription('ทอยลูกเต๋าสำหรับโรลเพลย์ (ไม่จำกัดหน้าเต๋า เช่น 1d20, 2d6+3, 1d1000)')
+    .setDescription('ทอยลูกเต๋าโรลเพลย์ (รองรับ 1d20, 2d6+3, 1d100 ฯลฯ)')
     .addStringOption((opt) =>
       opt
-        .setName('สูตรเต๋า')
-        .setDescription('รูปแบบ: [จำนวนลูก]d[จำนวนหน้า][+หรือ-แต้ม] เช่น 1d20, 2d6+3, 1d100 (ค่าเริ่มต้น 1d20)')
+        .setName('รูปแบบ')
+        .setDescription('ระบุรูปแบบเต๋า เช่น 1d20, 2d6+3, 1d100 (ค่าเริ่มต้นคือ 1d20)')
         .setRequired(false)
     )
-    .addStringOption((opt) =>
+    .addBooleanOption((opt) =>
       opt
-        .setName('เหตุผล')
-        .setDescription('ระบุการกระทำหรือเหตุผลที่ทอย เช่น โจมตี, หลบหลีก, เช็กสติ')
+        .setName('ซ่อนผล')
+        .setDescription('เลือก True หากต้องการให้เห็นผลทอยเฉพาะคุณคนเดียว')
         .setRequired(false)
     ),
 
   async execute(interaction) {
-    const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
-    if (!config || !config.staffRoleId || !config.playerRoleId) {
-      return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังตั้งค่าระบบไม่ครบ กรุณาให้แอดมินพิมพ์ `/ตั้งค่า` ก่อน',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
+    const raw = interaction.options.getString('รูปแบบ') || '1d20';
+    const isPrivate = interaction.options.getBoolean('ซ่อนผล') ?? false;
 
-    const isStaff = interaction.member.roles.cache.has(config.staffRoleId);
-    const isPlayer = interaction.member.roles.cache.has(config.playerRoleId);
-
-    if (!isStaff && !isPlayer) {
-      return interaction.reply({
-        content: `🚫 เฉพาะผู้ที่มี **ยศผู้เล่น** (<@&${config.playerRoleId}>) หรือ **ยศสตาฟ** เท่านั้นที่ทอยเต๋าได้`,
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const activeChar = await getActiveCharacter(interaction.guild.id, interaction.user.id, interaction.member);
-    if (!activeChar) {
-      return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาลงทะเบียนด้วย `/ตัวละคร` ก่อน',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const rawFormula = interaction.options.getString('สูตรเต๋า') || '1d20';
-    const reason = interaction.options.getString('เหตุผล')?.trim() || '';
-
-    const parsed = parseDiceNotation(rawFormula);
+    const parsed = parseDiceNotation(raw);
     if (!parsed) {
       return interaction.reply({
-        content: '❌ รูปแบบสูตรเต๋าไม่ถูกต้อง กรุณากรอกเช่น `1d20`, `2d6+3`, `1d100` หรือ `3d8-1`',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-    if (parsed.error) {
-      return interaction.reply({
-        content: parsed.error,
+        content: '❌ รูปแบบเต๋าไม่ถูกต้อง ตัวอย่างที่รองรับ: `1d20`, `2d6+3`, `1d100`, `d8-1` (สูงสุด 25 ลูก / 1000 หน้า)',
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    const result = rollDice(parsed);
-    const container = buildDiceResultContainer(activeChar.name, interaction.user.id, parsed, result, reason);
+    const displayName = interaction.member?.displayName || interaction.user.username;
+    const container = buildDiceContainer(interaction.user, parsed, displayName);
+
+    const flags = [MessageFlags.IsComponentsV2];
+    if (isPrivate) flags.push(MessageFlags.Ephemeral);
 
     return interaction.reply({
       components: [container],
-      flags: [MessageFlags.IsComponentsV2],
+      flags,
     });
   },
 };
