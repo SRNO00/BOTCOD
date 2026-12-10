@@ -320,7 +320,7 @@ export async function handleStaffInteraction(interaction) {
     });
   }
 
-  // เลือกตัวละครของผู้เล่นเป้าหมายเพื่อตั้งค่าเงินเดือน / ชื่อธุรกิจ (แก้ไข label ให้สั้นไม่เกิน 45 ตัวอักษร)
+  // เลือกตัวละครของผู้เล่นเป้าหมายเพื่อตั้งค่าเงินเดือน / ชื่อธุรกิจ
   if (interaction.isStringSelectMenu() && interaction.customId.startsWith('staff_payroll_select_char:')) {
     const targetUserId = interaction.customId.replace('staff_payroll_select_char:', '');
     const charId = interaction.values[0];
@@ -391,7 +391,7 @@ export async function handleStaffInteraction(interaction) {
     return interaction.showModal(modal);
   }
 
-  if (interaction.isStringSelectMenu() && interaction.customId === 'staff_pet_species_select') {
+  if (interaction.isStringSelectMenu() && ['staff_pet_species_select', 'staff_pet_species_select_2'].includes(interaction.customId)) {
     const speciesKey = interaction.values[0];
     const sp = PET_SPECIES.find((s) => s.key === speciesKey);
     const currentPrice = getPetPrice(config, speciesKey);
@@ -818,7 +818,7 @@ export async function handleStaffInteraction(interaction) {
         );
 
       const selectPart2 = new StringSelectMenuBuilder()
-        .setCustomId('staff_pet_species_select')
+        .setCustomId('staff_pet_species_select_2')
         .setPlaceholder('ปรับราคา / เปิด-ปิดการขายสัตว์เลี้ยง (ชุดที่ 2: เต่า - อัลปากา)...')
         .addOptions(
           PET_SPECIES.slice(15).map((s) => ({
