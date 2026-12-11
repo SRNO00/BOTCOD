@@ -366,16 +366,18 @@ export async function buildStaffPanel(interaction) {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
+  // 1. เลือกผู้เล่นเป้าหมาย
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (โปรไฟล์, เงินเดือน/ธุรกิจ, เงิน, เสกของ, แต้มเด็กดี, ลบตัวละคร)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (โปรไฟล์, เงินเดือน, เงิน, เสกของ, แต้มเด็กดี, ลบตัวละคร)')
         .setMinValues(1)
         .setMaxValues(1)
     )
   );
 
+  // 2. เลือกไอเท็มเป้าหมาย
   if (pageItems.length > 0) {
     container.addActionRowComponents(
       new ActionRowBuilder().addComponents(
@@ -394,6 +396,7 @@ export async function buildStaffPanel(interaction) {
     );
   }
 
+  // แถวปุ่มที่ 1: เปลี่ยนหน้า / รีเฟรช / ดูข้อมูลทั้งหมด / นาฬิกา
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -411,41 +414,39 @@ export async function buildStaffPanel(interaction) {
         .setLabel('🔄 รีเฟรช')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
-        .setCustomId('staff_clock_set')
-        .setLabel('⏰ ตั้งนาฬิกาโรล')
+        .setCustomId('staff_view_all_hub')
+        .setLabel('🔍 ดูข้อมูลทั้งหมด')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
-        .setCustomId('staff_gamble_menu')
-        .setLabel('🎲 ตั้งค่าเกมพนัน')
-        .setStyle(ButtonStyle.Danger)
+        .setCustomId('staff_clock_set')
+        .setLabel('⏰ ตั้งนาฬิกาโรล')
+        .setStyle(ButtonStyle.Primary)
     )
   );
 
+  // แถวปุ่มที่ 2: จัดการผู้เล่นเป้าหมาย (รวมแก้โปรไฟล์, รวมเพิ่ม/ลบเงิน, เงินเดือน, รวมลบตัวละคร/สัตว์เลี้ยง)
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setCustomId('staff_prof_view')
-        .setLabel('🪪 ดูโปรไฟล์ผู้เล่น')
+        .setCustomId('staff_prof_hub')
+        .setLabel('🪪 แก้โปรไฟล์/สเตตัส/หมายเหตุ')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
-        .setCustomId('staff_prof_info')
-        .setLabel('✏️ แก้ข้อมูลโปรไฟล์')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId('staff_prof_stat')
-        .setLabel('📊 แก้สเตตัส HP/MP')
+        .setCustomId('staff_money_hub')
+        .setLabel('💰 เพิ่ม/ลบเงินผู้เล่น')
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
-        .setCustomId('staff_prof_note')
-        .setLabel('📝 แก้หมายเหตุ')
-        .setStyle(ButtonStyle.Secondary),
+        .setCustomId('staff_payroll_char_menu')
+        .setLabel('💼 เงินเดือน/ธุรกิจ')
+        .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
-        .setCustomId('staff_btn_delete_char')
-        .setLabel('🗑️ ลบตัวละครผู้เล่น')
+        .setCustomId('staff_delete_hub')
+        .setLabel('🗑️ ลบตัวละคร/สัตว์เลี้ยง')
         .setStyle(ButtonStyle.Danger)
     )
   );
 
+  // แถวปุ่มที่ 3: จัดการไอเท็มในร้านและกระเป๋า (รวมแก้ไขไอเท็มไว้ปุ่มเดียว)
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -453,90 +454,42 @@ export async function buildStaffPanel(interaction) {
         .setLabel('🆕 สร้างไอเท็มใหม่')
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
-        .setCustomId('staff_item_edit')
-        .setLabel('✏️ แก้ราคา/ข้อมูล')
+        .setCustomId('staff_item_hub')
+        .setLabel('⚙️ แก้ไข/ตั้งค่าไอเท็ม')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
-      new ButtonBuilder()
-        .setCustomId('staff_item_stat')
-        .setLabel('🧪 ตั้งเพิ่ม HP/MP')
-        .setStyle(ButtonStyle.Primary)
-        .setDisabled(!selectedItem),
-      new ButtonBuilder()
-        .setCustomId('staff_item_luxury')
-        .setLabel(selectedItem?.isLuxury ? '💎 ยกเลิกฟุ่มเฟือย' : '💎 ตั้งสินค้าฟุ่มเฟือย')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(!selectedItem),
-      new ButtonBuilder()
-        .setCustomId('staff_item_toggle')
-        .setLabel(selectedItem?.inShop ? '🔴 ปิดขาย' : '🟢 เปิดขาย')
-        .setStyle(ButtonStyle.Secondary)
-        .setDisabled(!selectedItem)
-    )
-  );
-
-  container.addActionRowComponents(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('staff_money_add')
-        .setLabel('➕ เพิ่มเงิน')
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId('staff_money_remove')
-        .setLabel('➖ ลบเงิน')
-        .setStyle(ButtonStyle.Danger),
       new ButtonBuilder()
         .setCustomId('staff_inv_give')
         .setLabel('🎁 เสกไอเท็ม')
         .setStyle(ButtonStyle.Primary)
         .setDisabled(!selectedItem),
       new ButtonBuilder()
-        .setCustomId('staff_payroll_char_menu')
-        .setLabel('💼 เงินเดือน/ธุรกิจตัวละคร')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId('staff_tax_menu')
-        .setLabel('🏛️ ระบบภาษี & จ่ายอัตโนมัติ')
-        .setStyle(ButtonStyle.Danger)
-    )
-  );
-
-  container.addActionRowComponents(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('staff_money_view_all')
-        .setLabel('📜 ดูเงินทุกคน')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId('staff_char_view_all')
-        .setLabel('🎭 ดูตัวละครทุกคน')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
         .setCustomId('staff_item_delete')
         .setLabel('🗑️ ลบไอเท็มถาวร')
         .setStyle(ButtonStyle.Danger)
-        .setDisabled(!selectedItem),
+        .setDisabled(!selectedItem)
+    )
+  );
+
+  // แถวปุ่มที่ 4: ระบบต่างๆ (ภาษี, พนัน, หวย, สัตว์เลี้ยง, ภารกิจรายวัน)
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('staff_tax_menu')
+        .setLabel('🏛️ ระบบภาษี & เงินเดือน')
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId('staff_gamble_menu')
+        .setLabel('🎲 เกมพนัน')
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('staff_lottery_menu')
-        .setLabel('🎟️ ตั้งค่าระบบหวย')
+        .setLabel('🎟️ ระบบหวย')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId('staff_pet_menu')
         .setLabel('🐾 สัตว์เลี้ยง & ข้อความ')
-        .setStyle(ButtonStyle.Success)
-    )
-  );
-
-  container.addActionRowComponents(
-    new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('staff_inv_view_all')
-        .setLabel('🎒 ดูกระเป๋าทุกคน')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId('pet_staff_open')
-        .setLabel('🗑️ ลบสัตว์เลี้ยงผู้เล่น')
-        .setStyle(ButtonStyle.Danger),
+        .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId('staff_daily_menu')
         .setLabel('📅 ภารกิจ & แต้มเด็กดี')
@@ -823,6 +776,135 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
+    // ============================================================================
+    // เมนูรวมปุ่มย่อย (Hub Menus) เพื่อลดจำนวนปุ่มหน้าหลักให้ไม่เกินลิมิต Discord
+    // ============================================================================
+    if (interaction.customId === 'staff_view_all_hub') {
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_money_view_all')
+          .setLabel('📜 ดูเงินทุกคน')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_char_view_all')
+          .setLabel('🎭 ดูตัวละครทุกคน')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_inv_view_all')
+          .setLabel('🎒 ดูกระเป๋าทุกคน')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_prof_view')
+          .setLabel('🪪 ดูโปรไฟล์ผู้เล่นที่เลือก')
+          .setStyle(ButtonStyle.Secondary)
+      );
+      return interaction.reply({
+        content: '🔍 **เลือกหมวดหมู่ข้อมูลที่ต้องการตรวจสอบ:**',
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_prof_hub') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_prof_view')
+          .setLabel('🪪 ดูโปรไฟล์')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('staff_prof_info')
+          .setLabel('✏️ แก้ข้อมูลตัวละคร')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_prof_stat')
+          .setLabel('📊 แก้สเตตัส HP/MP')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_prof_note')
+          .setLabel('📝 แก้หมายเหตุ')
+          .setStyle(ButtonStyle.Secondary)
+      );
+      return interaction.reply({
+        content: `🪪 **เลือกส่วนที่ต้องการแก้ไขของ <@${state.targetUserId}>:**`,
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_money_hub') {
+      if (!state.targetUserId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_money_add')
+          .setLabel('➕ เพิ่มเงินเข้ากระเป๋า')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_money_remove')
+          .setLabel('➖ หักเงินออกจากกระเป๋า')
+          .setStyle(ButtonStyle.Danger)
+      );
+      return interaction.reply({
+        content: `💰 **จัดการยอดเงินของ <@${state.targetUserId}>:**`,
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_delete_hub') {
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_btn_delete_char')
+          .setLabel('🎭 ลบตัวละครของผู้เล่นที่เลือก')
+          .setStyle(ButtonStyle.Danger),
+        new ButtonBuilder()
+          .setCustomId('pet_staff_open')
+          .setLabel('🐾 ลบสัตว์เลี้ยงของผู้เล่น')
+          .setStyle(ButtonStyle.Danger)
+      );
+      return interaction.reply({
+        content: '🗑️ **เลือกประเภทข้อมูลที่ต้องการลบออกจากระบบ:**',
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_item_hub') {
+      if (!state.selectedItemId) {
+        return interaction.reply({ content: '⚠️ กรุณาเลือกไอเท็มในช่องที่ 2 ด้านบนก่อน', flags: [MessageFlags.Ephemeral] });
+      }
+      const item = await ShopItem.findById(state.selectedItemId);
+      if (!item) return interaction.reply({ content: '❌ ไม่พบไอเท็มนี้', flags: [MessageFlags.Ephemeral] });
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_item_edit')
+          .setLabel('✏️ แก้ราคา/ชื่อ/จำนวน')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_item_stat')
+          .setLabel('🧪 ตั้งเพิ่ม HP/MP')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_item_luxury')
+          .setLabel(item.isLuxury ? '💎 ยกเลิกฟุ่มเฟือย' : '💎 ตั้งสินค้าฟุ่มเฟือย')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('staff_item_toggle')
+          .setLabel(item.inShop ? '🔴 ปิดขายหน้าร้าน' : '🟢 เปิดขายหน้าร้าน')
+          .setStyle(item.inShop ? ButtonStyle.Danger : ButtonStyle.Success)
+      );
+      return interaction.reply({
+        content: `⚙️ **ตั้งค่าไอเท็ม:** ${item.icon} **${item.name}**`,
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
     // ============================================================================
     // เมนูจัดการภารกิจรายวัน & แต้มเด็กดี
     // ============================================================================
@@ -1269,8 +1351,10 @@ export async function handleStaffInteraction(interaction) {
       item.isLuxury = !item.isLuxury;
       await item.save();
 
-      const container = await buildStaffPanel(interaction);
-      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+      return interaction.update({
+        content: `✅ อัปเดตสถานะ ${item.icon} **${item.name}** เป็น **${item.isLuxury ? '💎 สินค้าฟุ่มเฟือย' : '📦 สินค้าทั่วไป'}** เรียบร้อยแล้ว!`,
+        components: [],
+      });
     }
 
     if (interaction.customId === 'staff_lottery_menu') {
@@ -1387,7 +1471,11 @@ export async function handleStaffInteraction(interaction) {
           .setCustomId('staff_pet_del_msg_menu')
           .setLabel('🗑️ ลบข้อความ')
           .setStyle(ButtonStyle.Danger)
-          .setDisabled(pool.length === 0)
+          .setDisabled(pool.length === 0),
+        new ButtonBuilder()
+          .setCustomId('pet_staff_open')
+          .setLabel('🐾 ลบสัตว์เลี้ยงผู้เล่น')
+          .setStyle(ButtonStyle.Danger)
       );
 
       const selectPart1 = new StringSelectMenuBuilder()
@@ -1940,8 +2028,10 @@ export async function handleStaffInteraction(interaction) {
       if (item.inShop) {
         item.inShop = false;
         await item.save();
-        const container = await buildStaffPanel(interaction);
-        return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+        return interaction.update({
+          content: `🔴 ปิดวางขาย ${item.icon} **${item.name}** ออกจากหน้าร้านค้าเรียบร้อยแล้ว!`,
+          components: [],
+        });
       }
 
       const modal = new ModalBuilder()
