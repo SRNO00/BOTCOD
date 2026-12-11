@@ -35,6 +35,18 @@ const ITEMS_PER_PAGE = 10;
 const VIEW_PER_PAGE = 10;
 const staffState = new Map();
 
+const DEFAULT_PERSONAL_BRACKETS = [
+  { min: 0, max: 1000, rate: 0 },
+  { min: 1001, max: 5000, rate: 5 },
+  { min: 5001, max: 15000, rate: 10 },
+  { min: 15001, max: null, rate: 15 },
+];
+
+function getPersonalBrackets(taxCfg) {
+  const b = taxCfg?.personalTaxBrackets;
+  return Array.isArray(b) && b.length > 0 ? b : DEFAULT_PERSONAL_BRACKETS;
+}
+
 function getState(userId) {
   if (!staffState.has(userId)) staffState.set(userId, { page: 0 });
   return staffState.get(userId);
@@ -830,9 +842,14 @@ export async function handleStaffInteraction(interaction) {
       const payrollDay = taxCfg.payrollDay || 25;
       const luxuryRate = taxCfg.luxuryTaxRate ?? 10;
       const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
+      const brackets = getPersonalBrackets(taxCfg);
       const treasury = taxCfg.treasuryBalance || 0;
       const logChannelText = taxCfg.taxLogChannelId ? `<#${taxCfg.taxLogChannelId}>` : '*ยังไม่ได้กำหนด*';
       const collectorRoleText = taxCfg.taxCollectorRoleId ? `<@&${taxCfg.taxCollectorRoleId}>` : '*ยังไม่ได้กำหนด (เก็บเข้าคลังรัฐบาลอย่างเดียว)*';
+
+      const bracketLines = brackets
+        .map((b) => `\`${b.min.toLocaleString()}-${b.max ? b.max.toLocaleString() : 'ขึ้นไป'}\` (${b.rate}%)`)
+        .join(' | ');
 
       const row1 = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -842,6 +859,10 @@ export async function handleStaffInteraction(interaction) {
         new ButtonBuilder()
           .setCustomId('staff_tax_edit_rates')
           .setLabel('⚙️ ปรับวันจ่ายเงิน & % ภาษี')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_tax_edit_personal')
+          .setLabel('📊 ปรับภาษีบุคคลธรรมดา')
           .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
           .setCustomId('staff_tax_set_collector_role')
@@ -870,13 +891,61 @@ export async function handleStaffInteraction(interaction) {
           `• **สถานะการเก็บภาษีในเซิร์ฟเวอร์:** ${taxEnabled ? '🟢 **เปิดใช้งาน** *(ยกเว้นผู้ถือยศสตาฟ)*' : '🔴 **ปิดใช้งาน**'}\n` +
           `• **ยศรับเงินภาษีที่ถูกหัก:** ${collectorRoleText}\n` +
           `• **คลังรัฐบาล (ยอดภาษีสะสม):** ${currencyIcon} **\`${treasury.toLocaleString()}\`** ${currencyName}\n` +
-          `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** ของเดือนในโรล *(หักภาษีเงินได้บุคคลธรรมดา)*\n` +
+          `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** ของเดือนในโรล\n` +
+          `• **ภาษีเงินได้บุคคลธรรมดา:** ${bracketLines}\n` +
           `• **ภาษีธุรกิจ (วันที่ 30 ในโรล):** ขนาดเล็ก \`${biz.small}%\` | ขนาดกลาง \`${biz.medium}%\` | ขนาดใหญ่ \`${biz.large}%\`\n` +
           `• **ภาษีสินค้าฟุ่มเฟือย (ตอนซื้อ):** \`${luxuryRate}%\`\n` +
           `• **ห้องส่งใบแจ้งหักภาษี:** ${logChannelText}`,
         components: [row1, row2],
         flags: [MessageFlags.Ephemeral],
       });
+    }
+
+    if (interaction.customId === 'staff_tax_edit_personal') {
+      const brackets = getPersonalBrackets(config?.taxAndPayrollSettings);
+      const b0 = brackets[0] || { min: 0, max: 1000, rate: 0 };
+      const b1 = brackets[1] || { min: 1001, max: 5000, rate: 5 };
+      const b2 = brackets[2] || { min: 5001, max: 15000, rate: 10 };
+      const b3 = brackets[3] || { min: 15001, max: null, rate: 15 };
+
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:tax_personal:brackets')
+        .setTitle('📊 ปรับภาษีเงินได้บุคคลธรรมดา (4 ขั้น)')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('tier_1')
+              .setLabel('ขั้น 1: รายได้สูงสุด - อัตรา% (เช่น 1000 - 0)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(`${b0.max ?? 1000} - ${b0.rate}`)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('tier_2')
+              .setLabel('ขั้น 2: รายได้สูงสุด - อัตรา% (เช่น 5000 - 5)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(`${b1.max ?? 5000} - ${b1.rate}`)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('tier_3')
+              .setLabel('ขั้น 3: รายได้สูงสุด - อัตรา% (เช่น 15000 - 10)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(`${b2.max ?? 15000} - ${b2.rate}`)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('tier_4_rate')
+              .setLabel('ขั้น 4 (เกินขั้น 3 ขึ้นไป): อัตราภาษี % (เช่น 15)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(b3.rate ?? 15))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
     }
 
     if (interaction.customId === 'staff_tax_set_collector_role') {
@@ -1745,6 +1814,45 @@ export async function handleStaffInteraction(interaction) {
   // รับค่าจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
+
+    if (category === 'tax_personal') {
+      const parseTier = (raw, fallbackMax, fallbackRate) => {
+        const parts = raw.split(/[-:,/]/).map((s) => s.trim());
+        const maxVal = Math.max(1, parseInt(parts[0], 10) || fallbackMax);
+        const rateVal = Math.min(100, Math.max(0, parseFloat(parts[1]) ?? fallbackRate));
+        return { max: maxVal, rate: rateVal };
+      };
+
+      const t1 = parseTier(interaction.fields.getTextInputValue('tier_1'), 1000, 0);
+      const t2 = parseTier(interaction.fields.getTextInputValue('tier_2'), 5000, 5);
+      const t3 = parseTier(interaction.fields.getTextInputValue('tier_3'), 15000, 10);
+      const t4Rate = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('tier_4_rate')) || 0));
+
+      const sortedMaxes = [t1, t2, t3].sort((a, b) => a.max - b.max);
+      const newBrackets = [
+        { min: 0, max: sortedMaxes[0].max, rate: sortedMaxes[0].rate },
+        { min: sortedMaxes[0].max + 1, max: sortedMaxes[1].max, rate: sortedMaxes[1].rate },
+        { min: sortedMaxes[1].max + 1, max: sortedMaxes[2].max, rate: sortedMaxes[2].rate },
+        { min: sortedMaxes[2].max + 1, max: null, rate: t4Rate },
+      ];
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $set: { 'taxAndPayrollSettings.personalTaxBrackets': newBrackets } }
+      );
+
+      const preview = newBrackets
+        .map(
+          (b) =>
+            `• รายได้ \`${b.min.toLocaleString()}\` – \`${b.max ? b.max.toLocaleString() : 'ขึ้นไป'}\` : **\`${b.rate}%\`**`
+        )
+        .join('\n');
+
+      return interaction.reply({
+        content: `✅ อัปเดตตาราง **ภาษีเงินได้บุคคลธรรมดา (ขั้นบันได)** เรียบร้อยแล้ว!\n${preview}`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
 
     if (category === 'payroll_char') {
       const charId = mode;
