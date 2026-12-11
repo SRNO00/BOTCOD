@@ -56,8 +56,9 @@ const CARD_ICON_POOLS = [
   ['🐱', '🐶', '🦊'],
 ];
 
-// เก็บสถานะกระดานไพ่ 6 ใบชั่วคราวต่อตัวละคร
+// เก็บสถานะกระดานไพ่ 6 ใบ และข้อคำถามของวันนี้ชั่วคราวในหน่วยความจำ
 const memoryGameState = new Map();
+const dailyQuizIndexState = new Map();
 
 function getTodayBangkokKey() {
   const now = new Date();
@@ -109,16 +110,13 @@ async function getOrCreateDailyRecord(guildId, userId, characterId) {
       userId,
       characterId,
       goodKidPoints: 0,
-      lastResetDate: todayKey,
-      minigameDoneToday: false,
-      quizDoneToday: false,
-      todayQuestionIndex: -1,
+      lastCompletedDate: '',
+      lastCompletedType: '',
     });
-  } else if (record.lastResetDate !== todayKey) {
-    record.lastResetDate = todayKey;
-    record.minigameDoneToday = false;
-    record.quizDoneToday = false;
-    record.todayQuestionIndex = -1;
+  } else if (record.lastCompletedDate && record.lastCompletedDate !== todayKey) {
+    // ขึ้นวันใหม่แล้ว รีเซ็ตสถานะการทำภารกิจของเมื่อวาน
+    record.lastCompletedDate = '';
+    record.lastCompletedType = '';
     await record.save();
   }
   return record;
@@ -168,27 +166,30 @@ function buildMemoryBoardRows(charId, gameState, disableAll = false) {
 
 export async function buildDailyPanel(guildId, userId, char, config) {
   const record = await getOrCreateDailyRecord(guildId, userId, char._id);
+  const todayKey = getTodayBangkokKey();
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
   const minigameReward = config?.dailyQuestSettings?.minigameReward ?? 150;
   const quizPointsReward = config?.dailyQuestSettings?.quizPointsReward ?? 1;
   const countdownText = formatCountdown(getSecondsUntilMidnightBangkok());
 
-  const hasDoneAnyToday = Boolean(record.minigameDoneToday || record.quizDoneToday);
+  const isDoneToday = record.lastCompletedDate === todayKey && Boolean(record.lastCompletedType);
+  const minigameDoneToday = isDoneToday && record.lastCompletedType === 'minigame';
+  const quizDoneToday = isDoneToday && record.lastCompletedType === 'quiz';
 
   let mgStatus;
-  if (record.minigameDoneToday) {
+  if (minigameDoneToday) {
     mgStatus = `✅ **เลือกทำภารกิจนี้แล้ววันนี้** *(รับเงินรางวัล ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName} เรียบร้อย)*`;
-  } else if (record.quizDoneToday) {
+  } else if (quizDoneToday) {
     mgStatus = `🔒 **ปิดรับสิทธิ์วันนี้** *(เนื่องจากคุณเลือกทำภารกิจตอบคำถามไปแล้ว)*`;
   } else {
     mgStatus = `⬜ **เลือกได้** *(รางวัลการันตี 100%: ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName})*`;
   }
 
   let qzStatus;
-  if (record.quizDoneToday) {
+  if (quizDoneToday) {
     qzStatus = `✅ **เลือกทำภารกิจนี้แล้ววันนี้** *(รับ \`+${quizPointsReward}\` แต้มเด็กดีเรียบร้อย)*`;
-  } else if (record.minigameDoneToday) {
+  } else if (minigameDoneToday) {
     qzStatus = `🔒 **ปิดรับสิทธิ์วันนี้** *(เนื่องจากคุณเลือกเล่นมินิเกมรับเงินไปแล้ว)*`;
   } else {
     qzStatus = `⬜ **เลือกได้** *(รางวัล: \`+${quizPointsReward}\` แต้มเด็กดี)*`;
@@ -218,25 +219,25 @@ export async function buildDailyPanel(guildId, userId, char, config) {
       new ButtonBuilder()
         .setCustomId(`daily_start_minigame:${char._id}`)
         .setLabel(
-          record.minigameDoneToday
+          minigameDoneToday
             ? '✅ เลือกเล่นมินิเกมแล้ว'
-            : hasDoneAnyToday
+            : isDoneToday
               ? '🔒 ใช้สิทธิ์วันนี้แล้ว'
               : '🃏 เล่นมินิเกมจับคู่ไพ่ (รับเงิน)'
         )
-        .setStyle(hasDoneAnyToday ? ButtonStyle.Secondary : ButtonStyle.Success)
-        .setDisabled(hasDoneAnyToday),
+        .setStyle(isDoneToday ? ButtonStyle.Secondary : ButtonStyle.Success)
+        .setDisabled(isDoneToday),
       new ButtonBuilder()
         .setCustomId(`daily_start_quiz:${char._id}`)
         .setLabel(
-          record.quizDoneToday
+          quizDoneToday
             ? '✅ เลือกตอบคำถามแล้ว'
-            : hasDoneAnyToday
+            : isDoneToday
               ? '🔒 ใช้สิทธิ์วันนี้แล้ว'
               : '❓ ตอบคำถาม (รับแต้มเด็กดี)'
         )
-        .setStyle(hasDoneAnyToday ? ButtonStyle.Secondary : ButtonStyle.Primary)
-        .setDisabled(hasDoneAnyToday),
+        .setStyle(isDoneToday ? ButtonStyle.Secondary : ButtonStyle.Primary)
+        .setDisabled(isDoneToday),
       new ButtonBuilder()
         .setCustomId(`daily_refresh:${char._id}`)
         .setLabel('🔄 รีเฟรช')
@@ -253,6 +254,7 @@ export async function handleDailyInteraction(interaction) {
   const config = await GuildConfig.findOne({ guildId });
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
+  const todayKey = getTodayBangkokKey();
 
   if (interaction.isButton()) {
     // รีเฟรชหน้าภารกิจรายวัน
@@ -270,7 +272,7 @@ export async function handleDailyInteraction(interaction) {
       const charId = interaction.customId.split(':')[1];
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.minigameDoneToday || record.quizDoneToday) {
+      if (record.lastCompletedDate === todayKey && record.lastCompletedType) {
         return interaction.reply({
           content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้ว (เลือกได้เพียง 1 อย่างต่อวัน) กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
           flags: [MessageFlags.Ephemeral],
@@ -308,7 +310,7 @@ export async function handleDailyInteraction(interaction) {
       const stateKey = `${guildId}:${charId}`;
 
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
-      if (record.minigameDoneToday || record.quizDoneToday) {
+      if (record.lastCompletedDate === todayKey && record.lastCompletedType) {
         return interaction.update({
           content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้วครับ',
           components: [],
@@ -362,9 +364,10 @@ export async function handleDailyInteraction(interaction) {
         gameState.matched.push(firstIdx, secondIdx);
         gameState.flipped = [];
 
-        // ครบทั้ง 3 คู่ (6 ใบ) -> จบเกมและแจกเงินรางวัลทันที!
+        // ครบทั้ง 3 คู่ (6 ใบ) -> จบเกม บันทึกโควต้า และแจกเงินรางวัลทันที!
         if (gameState.matched.length >= 6) {
-          record.minigameDoneToday = true;
+          record.lastCompletedDate = todayKey;
+          record.lastCompletedType = 'minigame';
           await record.save();
           memoryGameState.delete(stateKey);
 
@@ -415,7 +418,7 @@ export async function handleDailyInteraction(interaction) {
       const charId = interaction.customId.split(':')[1];
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.minigameDoneToday || record.quizDoneToday) {
+      if (record.lastCompletedDate === todayKey && record.lastCompletedType) {
         return interaction.reply({
           content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้ว (เลือกได้เพียง 1 อย่างต่อวัน) กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
           flags: [MessageFlags.Ephemeral],
@@ -425,12 +428,14 @@ export async function handleDailyInteraction(interaction) {
       const customQuestions = config?.dailyQuestSettings?.questions || [];
       const pool = customQuestions.length > 0 ? customQuestions : DEFAULT_QUESTIONS;
 
-      if (record.todayQuestionIndex < 0 || record.todayQuestionIndex >= pool.length) {
-        record.todayQuestionIndex = crypto.randomInt(0, pool.length);
-        await record.save();
+      const quizKey = `${guildId}:${charId}:${todayKey}`;
+      let qIdx = dailyQuizIndexState.get(quizKey);
+      if (qIdx === undefined || qIdx < 0 || qIdx >= pool.length) {
+        qIdx = crypto.randomInt(0, pool.length);
+        dailyQuizIndexState.set(quizKey, qIdx);
       }
 
-      const qObj = pool[record.todayQuestionIndex];
+      const qObj = pool[qIdx];
       const choicesText = qObj.choices
         .map((c, idx) => `**${idx + 1}.** ${c}`)
         .join('\n');
@@ -460,7 +465,7 @@ export async function handleDailyInteraction(interaction) {
       const chosenIdx = parseInt(ansIdxStr, 10);
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.minigameDoneToday || record.quizDoneToday) {
+      if (record.lastCompletedDate === todayKey && record.lastCompletedType) {
         return interaction.update({
           content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้วครับ',
           components: [],
@@ -469,13 +474,18 @@ export async function handleDailyInteraction(interaction) {
 
       const customQuestions = config?.dailyQuestSettings?.questions || [];
       const pool = customQuestions.length > 0 ? customQuestions : DEFAULT_QUESTIONS;
+      const quizKey = `${guildId}:${charId}:${todayKey}`;
+      const savedIdx = dailyQuizIndexState.get(quizKey);
       const qIdx =
-        record.todayQuestionIndex >= 0 && record.todayQuestionIndex < pool.length
-          ? record.todayQuestionIndex
+        savedIdx !== undefined && savedIdx >= 0 && savedIdx < pool.length
+          ? savedIdx
           : 0;
       const qObj = pool[qIdx];
 
-      record.quizDoneToday = true;
+      record.lastCompletedDate = todayKey;
+      record.lastCompletedType = 'quiz';
+      dailyQuizIndexState.delete(quizKey);
+
       const quizPointsReward = config?.dailyQuestSettings?.quizPointsReward ?? 1;
 
       if (chosenIdx === qObj.answerIndex) {
