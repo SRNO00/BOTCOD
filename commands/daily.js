@@ -174,13 +174,25 @@ export async function buildDailyPanel(guildId, userId, char, config) {
   const quizPointsReward = config?.dailyQuestSettings?.quizPointsReward ?? 1;
   const countdownText = formatCountdown(getSecondsUntilMidnightBangkok());
 
-  const mgStatus = record.minigameDoneToday
-    ? `✅ **สำเร็จแล้ววันนี้** *(รับเงินรางวัล ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName} เรียบร้อย)*`
-    : `⬜ **ยังไม่ทำ** *(รางวัลการันตี 100%: ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName})*`;
+  const hasDoneAnyToday = Boolean(record.minigameDoneToday || record.quizDoneToday);
 
-  const qzStatus = record.quizDoneToday
-    ? `✅ **สำเร็จแล้ววันนี้** *(รับ \`+${quizPointsReward}\` แต้มเด็กดีเรียบร้อย)*`
-    : `⬜ **ยังไม่ทำ** *(รางวัล: \`+${quizPointsReward}\` แต้มเด็กดี)*`;
+  let mgStatus;
+  if (record.minigameDoneToday) {
+    mgStatus = `✅ **เลือกทำภารกิจนี้แล้ววันนี้** *(รับเงินรางวัล ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName} เรียบร้อย)*`;
+  } else if (record.quizDoneToday) {
+    mgStatus = `🔒 **ปิดรับสิทธิ์วันนี้** *(เนื่องจากคุณเลือกทำภารกิจตอบคำถามไปแล้ว)*`;
+  } else {
+    mgStatus = `⬜ **เลือกได้** *(รางวัลการันตี 100%: ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName})*`;
+  }
+
+  let qzStatus;
+  if (record.quizDoneToday) {
+    qzStatus = `✅ **เลือกทำภารกิจนี้แล้ววันนี้** *(รับ \`+${quizPointsReward}\` แต้มเด็กดีเรียบร้อย)*`;
+  } else if (record.minigameDoneToday) {
+    qzStatus = `🔒 **ปิดรับสิทธิ์วันนี้** *(เนื่องจากคุณเลือกเล่นมินิเกมรับเงินไปแล้ว)*`;
+  } else {
+    qzStatus = `⬜ **เลือกได้** *(รางวัล: \`+${quizPointsReward}\` แต้มเด็กดี)*`;
+  }
 
   const container = new ContainerBuilder()
     .setAccentColor(0x10b981)
@@ -189,7 +201,8 @@ export async function buildDailyPanel(guildId, userId, char, config) {
         `### 📅 ภารกิจรายวัน (Daily Quests)\n` +
           `👤 **ตัวละคร:** ${char.name} (<@${userId}>)\n` +
           `🌟 **แต้มเด็กดีสะสมทั้งหมด:** **\`${(record.goodKidPoints || 0).toLocaleString()}\`** แต้ม\n` +
-          `⏳ **รีเซ็ตภารกิจรอบถัดไปในอีก:** \`${countdownText}\` *(เวลา 00:00 น. เวลาไทย)*\n\n` +
+          `⏳ **รีเซ็ตภารกิจรอบถัดไปในอีก:** \`${countdownText}\` *(เวลา 00:00 น. เวลาไทย)*\n` +
+          `📌 **กติกา:** เลือกทำได้เพียง **1 อย่างต่อวันเท่านั้น** *(รับเงิน หรือ รับแต้มเด็กดี)*\n\n` +
           `1️⃣ **มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)**\n` +
           `> ${mgStatus}\n\n` +
           `2️⃣ **ตอบคำถามประจำวัน (รับแต้มเด็กดี)**\n` +
@@ -204,14 +217,26 @@ export async function buildDailyPanel(guildId, userId, char, config) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`daily_start_minigame:${char._id}`)
-        .setLabel(record.minigameDoneToday ? '✅ เล่นมินิเกมแล้ว' : '🃏 เล่นมินิเกมจับคู่ไพ่ (รับเงิน)')
-        .setStyle(record.minigameDoneToday ? ButtonStyle.Secondary : ButtonStyle.Success)
-        .setDisabled(record.minigameDoneToday),
+        .setLabel(
+          record.minigameDoneToday
+            ? '✅ เลือกเล่นมินิเกมแล้ว'
+            : hasDoneAnyToday
+              ? '🔒 ใช้สิทธิ์วันนี้แล้ว'
+              : '🃏 เล่นมินิเกมจับคู่ไพ่ (รับเงิน)'
+        )
+        .setStyle(hasDoneAnyToday ? ButtonStyle.Secondary : ButtonStyle.Success)
+        .setDisabled(hasDoneAnyToday),
       new ButtonBuilder()
         .setCustomId(`daily_start_quiz:${char._id}`)
-        .setLabel(record.quizDoneToday ? '✅ ตอบคำถามแล้ว' : '❓ ตอบคำถาม (รับแต้มเด็กดี)')
-        .setStyle(record.quizDoneToday ? ButtonStyle.Secondary : ButtonStyle.Primary)
-        .setDisabled(record.quizDoneToday),
+        .setLabel(
+          record.quizDoneToday
+            ? '✅ เลือกตอบคำถามแล้ว'
+            : hasDoneAnyToday
+              ? '🔒 ใช้สิทธิ์วันนี้แล้ว'
+              : '❓ ตอบคำถาม (รับแต้มเด็กดี)'
+        )
+        .setStyle(hasDoneAnyToday ? ButtonStyle.Secondary : ButtonStyle.Primary)
+        .setDisabled(hasDoneAnyToday),
       new ButtonBuilder()
         .setCustomId(`daily_refresh:${char._id}`)
         .setLabel('🔄 รีเฟรช')
@@ -245,9 +270,9 @@ export async function handleDailyInteraction(interaction) {
       const charId = interaction.customId.split(':')[1];
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.minigameDoneToday) {
+      if (record.minigameDoneToday || record.quizDoneToday) {
         return interaction.reply({
-          content: '✅ คุณทำมินิเกมประจำวันนี้สำเร็จไปแล้ว กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
+          content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้ว (เลือกได้เพียง 1 อย่างต่อวัน) กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -283,9 +308,9 @@ export async function handleDailyInteraction(interaction) {
       const stateKey = `${guildId}:${charId}`;
 
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
-      if (record.minigameDoneToday) {
+      if (record.minigameDoneToday || record.quizDoneToday) {
         return interaction.update({
-          content: '✅ คุณทำมินิเกมประจำวันนี้สำเร็จไปแล้วครับ',
+          content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้วครับ',
           components: [],
         });
       }
@@ -355,7 +380,8 @@ export async function handleDailyInteraction(interaction) {
             content:
               `🎉 **จับคู่ไพ่ครบทั้ง 3 คู่สำเร็จแล้ว!** *(เปิดทั้งหมด ${gameState.moves} ครั้ง)*\n` +
               `💰 ได้รับเงินรางวัลภารกิจรายวัน: ${currencyIcon} **+${minigameReward.toLocaleString()}** ${currencyName}\n` +
-              `💳 ยอดเงินคงเหลือในกระเป๋า: ${currencyIcon} \`${wallet.balance.toLocaleString()}\` ${currencyName}`,
+              `💳 ยอดเงินคงเหลือในกระเป๋า: ${currencyIcon} \`${wallet.balance.toLocaleString()}\` ${currencyName}\n` +
+              `*(ใช้สิทธิ์ภารกิจรายวันของวันนี้เรียบร้อยแล้ว)*`,
             components: finalRows,
           });
         }
@@ -389,9 +415,9 @@ export async function handleDailyInteraction(interaction) {
       const charId = interaction.customId.split(':')[1];
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.quizDoneToday) {
+      if (record.minigameDoneToday || record.quizDoneToday) {
         return interaction.reply({
-          content: '✅ คุณตอบคำถามประจำวันนี้ไปแล้ว กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
+          content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้ว (เลือกได้เพียง 1 อย่างต่อวัน) กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
           flags: [MessageFlags.Ephemeral],
         });
       }
@@ -434,9 +460,9 @@ export async function handleDailyInteraction(interaction) {
       const chosenIdx = parseInt(ansIdxStr, 10);
       const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      if (record.quizDoneToday) {
+      if (record.minigameDoneToday || record.quizDoneToday) {
         return interaction.update({
-          content: '✅ คุณตอบคำถามประจำวันนี้ไปแล้วครับ',
+          content: '✅ คุณใช้สิทธิ์ทำภารกิจรายวันของวันนี้ไปแล้วครับ',
           components: [],
         });
       }
@@ -459,7 +485,8 @@ export async function handleDailyInteraction(interaction) {
         return interaction.update({
           content:
             `🎉 **ตอบถูกต้อง!** (${qObj.choices[qObj.answerIndex]})\n` +
-            `🌟 ได้รับ **+${quizPointsReward} แต้มเด็กดี**! *(แต้มเด็กดีสะสมทั้งหมด: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม)*`,
+            `🌟 ได้รับ **+${quizPointsReward} แต้มเด็กดี**! *(แต้มเด็กดีสะสมทั้งหมด: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม)*\n` +
+            `*(ใช้สิทธิ์ภารกิจรายวันของวันนี้เรียบร้อยแล้ว)*`,
           components: [],
         });
       }
@@ -468,7 +495,7 @@ export async function handleDailyInteraction(interaction) {
       return interaction.update({
         content:
           `❌ **ตอบผิด!** คำตอบที่ถูกต้องคือ: **${qObj.choices[qObj.answerIndex]}**\n` +
-          `*(วันนี้ไม่ได้รับแต้มเด็กดี สามารถกลับมาตอบใหม่ได้ในวันพรุ่งนี้หลังเวลา 00:00 น. ครับ)*`,
+          `*(วันนี้ไม่ได้รับแต้มเด็กดี สามารถกลับมาเลือกทำภารกิจใหม่ได้ในวันพรุ่งนี้หลังเวลา 00:00 น.)*`,
         components: [],
       });
     }
@@ -478,7 +505,7 @@ export async function handleDailyInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('ภารกิจรายวัน')
-    .setDescription('ทำภารกิจรายวัน (เล่นมินิเกมรับเงิน & ตอบคำถามรับแต้มเด็กดี)'),
+    .setDescription('ทำภารกิจรายวัน (เลือกเล่นมินิเกมรับเงิน หรือ ตอบคำถามรับแต้มเด็กดี)'),
 
   async execute(interaction) {
     const guildId = interaction.guild.id;
