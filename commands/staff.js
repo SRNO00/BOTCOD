@@ -2604,7 +2604,7 @@ export async function handleStaffInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('สตาฟ')
-    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, เงินเดือน, ภาษี, หวย, สัตว์เลี้ยง, ภารกิจ)'),
+    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (จัดการระบบทั้งหมดในเซิร์ฟเวอร์)'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
