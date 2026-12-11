@@ -24,6 +24,7 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import ShopItem from '../models/ShopItem.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 import { CharacterPayroll } from '../models/PayrollAndTax.js';
+import DailyQuest from '../models/DailyQuest.js';
 import { getActiveCharacter } from './char.js';
 import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 import { GAME_META, getGameConfig } from './gamble.js';
@@ -369,7 +370,7 @@ export async function buildStaffPanel(interaction) {
     new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()
         .setCustomId('staff_select_target')
-        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (โปรไฟล์, เงินเดือน/ธุรกิจ, เงิน, เสกของ, ลบตัวละคร)')
+        .setPlaceholder('1️⃣ เลือกผู้เล่นเป้าหมาย (โปรไฟล์, เงินเดือน/ธุรกิจ, เงิน, เสกของ, แต้มเด็กดี, ลบตัวละคร)')
         .setMinValues(1)
         .setMaxValues(1)
     )
@@ -535,7 +536,11 @@ export async function buildStaffPanel(interaction) {
       new ButtonBuilder()
         .setCustomId('pet_staff_open')
         .setLabel('🗑️ ลบสัตว์เลี้ยงผู้เล่น')
-        .setStyle(ButtonStyle.Danger)
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId('staff_daily_menu')
+        .setLabel('📅 ภารกิจ & แต้มเด็กดี')
+        .setStyle(ButtonStyle.Success)
     )
   );
 
@@ -573,6 +578,24 @@ export async function handleStaffInteraction(interaction) {
     state.selectedItemId = interaction.values[0];
     const container = await buildStaffPanel(interaction);
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+  }
+
+  // ลบคำถามภารกิจรายวัน
+  if (interaction.isStringSelectMenu() && interaction.customId === 'staff_daily_del_q_select') {
+    const idx = parseInt(interaction.values[0], 10);
+    const questions = [...(config?.dailyQuestSettings?.questions || [])];
+    if (idx >= 0 && idx < questions.length) {
+      const removed = questions.splice(idx, 1)[0];
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $set: { 'dailyQuestSettings.questions': questions } }
+      );
+      return interaction.update({
+        content: `🗑️ ลบคำถาม: *"${removed.question}"* เรียบร้อยแล้ว!`,
+        components: [],
+      });
+    }
+    return interaction.update({ content: '⚠️ ไม่พบคำถามที่เลือก', components: [] });
   }
 
   // เลือกยศที่จะได้รับเงินภาษีที่หักได้ทั้งหมด
@@ -800,6 +823,183 @@ export async function handleStaffInteraction(interaction) {
   }
 
   if (interaction.isButton()) {
+    // ============================================================================
+    // เมนูจัดการภารกิจรายวัน & แต้มเด็กดี
+    // ============================================================================
+    if (interaction.customId === 'staff_daily_menu') {
+      const dqCfg = config?.dailyQuestSettings || {};
+      const minigameReward = dqCfg.minigameReward ?? 150;
+      const quizPointsReward = dqCfg.quizPointsReward ?? 1;
+      const questions = dqCfg.questions || [];
+
+      const qPreview = questions.length
+        ? questions
+            .slice(0, 10)
+            .map((q, i) => `**${i + 1}.** ${q.question} *(เฉลยข้อ ${q.answerIndex + 1})*`)
+            .join('\n')
+        : '*ยังไม่มีคำถามในคลัง*';
+
+      const allPoints = await DailyQuest.find({ guildId, goodKidPoints: { $gt: 0 } })
+        .populate('characterId')
+        .sort({ goodKidPoints: -1 })
+        .limit(10);
+
+      const leaderboard = allPoints.filter((p) => p.characterId).length
+        ? allPoints
+            .filter((p) => p.characterId)
+            .map((p, i) => `**${i + 1}.** **${p.characterId.name}** (<@${p.userId}>) — \`${p.goodKidPoints.toLocaleString()}\` แต้ม`)
+            .join('\n')
+        : '*ยังไม่มีใครมีแต้มเด็กดีสะสม*';
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_daily_edit_cfg')
+          .setLabel('⚙️ ปรับเงินรางวัล & แต้มต่อข้อ')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_daily_add_q')
+          .setLabel('➕ เพิ่มคำถามใหม่')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_daily_del_q_menu')
+          .setLabel('🗑️ ลบคำถาม')
+          .setStyle(ButtonStyle.Danger)
+          .setDisabled(questions.length === 0),
+        new ButtonBuilder()
+          .setCustomId('staff_daily_edit_points')
+          .setLabel('🌟 ปรับ/ลบแต้มเด็กดีผู้เล่น')
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      return interaction.reply({
+        content:
+          `### 📅 จัดการระบบภารกิจรายวัน & แต้มเด็กดี *(รีเซ็ตทุก 00:00 น. เวลาไทย)*\n` +
+          `• **เงินรางวัลมินิเกม (ถอดรหัส 3 หลัก):** ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName}\n` +
+          `• **แต้มเด็กดีต่อข้อ (ตอบคำถาม):** \`+${quizPointsReward}\` แต้ม\n\n` +
+          `📚 **คลังคำถามปัจจุบัน (${questions.length} ข้อ):**\n${qPreview}\n\n` +
+          `🏆 **อันดับแต้มเด็กดีสะสม (Top 10):**\n${leaderboard}`,
+        components: [row],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_daily_edit_cfg') {
+      const dqCfg = config?.dailyQuestSettings || {};
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:daily_cfg:set')
+        .setTitle('⚙️ ตั้งค่ารางวัลภารกิจรายวัน')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('minigame_reward')
+              .setLabel('เงินรางวัลเมื่อชนะมินิเกม (ตัวเลข)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(dqCfg.minigameReward ?? 150))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('quiz_points')
+              .setLabel('จำนวนแต้มเด็กดีเมื่อตอบคำถามถูก')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(dqCfg.quizPointsReward ?? 1))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_daily_add_q') {
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:daily_q:add')
+        .setTitle('➕ เพิ่มคำถามภารกิจรายวัน')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('q_text')
+              .setLabel('โจทย์คำถาม')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น เมืองหลวงของอาณาจักรนี้ชื่อว่าอะไร?')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('choices_lines')
+              .setLabel('ตัวเลือก 4 ข้อ (ขึ้นบรรทัดใหม่ข้อละ 1 บรรทัด)')
+              .setStyle(TextInputStyle.Paragraph)
+              .setPlaceholder('ตัวเลือกที่ 1\nตัวเลือกที่ 2\nตัวเลือกที่ 3\nตัวเลือกที่ 4')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('correct_num')
+              .setLabel('ข้อที่ถูกต้อง (ใส่ตัวเลข 1, 2, 3 หรือ 4)')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('1')
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.customId === 'staff_daily_del_q_menu') {
+      const questions = config?.dailyQuestSettings?.questions || [];
+      if (!questions.length) {
+        return interaction.reply({ content: '⚠️ ไม่มีคำถามให้ลบครับ', flags: [MessageFlags.Ephemeral] });
+      }
+
+      const select = new StringSelectMenuBuilder()
+        .setCustomId('staff_daily_del_q_select')
+        .setPlaceholder('เลือกคำถามที่ต้องการลบออกจากคลัง...')
+        .addOptions(
+          questions.slice(0, 25).map((q, idx) => ({
+            label: `#${idx + 1}: ${q.question}`.slice(0, 100),
+            description: `เฉลยข้อ ${q.answerIndex + 1}: ${q.choices[q.answerIndex] || ''}`.slice(0, 100),
+            value: String(idx),
+          }))
+        );
+
+      return interaction.reply({
+        content: '🗑️ เลือกคำถามที่ต้องการลบออกจากคลัง:',
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (interaction.customId === 'staff_daily_edit_points') {
+      if (!state.targetUserId) {
+        return interaction.reply({
+          content: '⚠️ กรุณาเลือกผู้เล่นเป้าหมายในช่องที่ 1 ด้านบนของแผง `/สตาฟ` ก่อนครับ',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      const targetChar = await getActiveCharacter(guildId, state.targetUserId);
+      if (!targetChar) {
+        return interaction.reply({
+          content: `⚠️ <@${state.targetUserId}> ยังไม่มีตัวละครที่อนุมัติ`,
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      const record = await DailyQuest.findOne({ guildId, characterId: targetChar._id });
+      const curPts = record?.goodKidPoints || 0;
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:daily_pts:${targetChar._id}:${state.targetUserId}`)
+        .setTitle(`🌟 แต้มเด็กดี: ${targetChar.name}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('pts_action')
+              .setLabel(`แต้มปัจจุบัน ${curPts} | ใส่ +5, -3 หรือ 0 (รีเซ็ต)`.slice(0, 45))
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น +5 เพื่อเพิ่ม, -2 เพื่อหัก, 0 เพื่อล้างแต้ม')
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
     // ปุ่มเปลี่ยนหน้า / รีเซ็ตตัวกรอง ของหน้าต่าง "ดูเงินทุกคน", "ดูตัวละครทุกคน" และ "ดูกระเป๋าทุกคน"
     if (interaction.customId.startsWith('staff_view_page:')) {
       const [, mode, pageStr, filterRaw] = interaction.customId.split(':');
@@ -1342,6 +1542,7 @@ export async function handleStaffInteraction(interaction) {
       await CharacterWallet.deleteOne({ characterId: char._id, guildId });
       await PlayerInventory.deleteOne({ characterId: char._id, guildId });
       await CharacterPayroll.deleteOne({ characterId: char._id, guildId });
+      await DailyQuest.deleteOne({ characterId: char._id, guildId });
       await Character.findByIdAndDelete(char._id);
       await getActiveCharacter(guildId, targetUserId);
 
@@ -1814,6 +2015,108 @@ export async function handleStaffInteraction(interaction) {
   // รับค่าจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
+
+    if (category === 'daily_cfg') {
+      const minigameReward = Math.max(0, parseInt(interaction.fields.getTextInputValue('minigame_reward'), 10) || 0);
+      const quizPoints = Math.max(1, parseInt(interaction.fields.getTextInputValue('quiz_points'), 10) || 1);
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $set: {
+            'dailyQuestSettings.minigameReward': minigameReward,
+            'dailyQuestSettings.quizPointsReward': quizPoints,
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ อัปเดตรางวัลภารกิจรายวันเรียบร้อยแล้ว!\n` +
+          `• **เงินรางวัลมินิเกม:** ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName}\n` +
+          `• **แต้มเด็กดีต่อข้อ (ตอบคำถาม):** \`+${quizPoints}\` แต้ม`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (category === 'daily_q' && mode === 'add') {
+      const question = interaction.fields.getTextInputValue('q_text').trim();
+      const rawLines = interaction.fields
+        .getTextInputValue('choices_lines')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const correctNum = parseInt(interaction.fields.getTextInputValue('correct_num'), 10);
+
+      if (rawLines.length !== 4) {
+        return interaction.reply({
+          content: '❌ กรุณากรอกตัวเลือกให้ครบ **4 บรรทัด** (ข้อละ 1 บรรทัด)',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      if (isNaN(correctNum) || correctNum < 1 || correctNum > 4) {
+        return interaction.reply({
+          content: '❌ กรุณาระบุข้อที่ถูกต้องเป็นตัวเลข `1`, `2`, `3` หรือ `4` เท่านั้น',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        {
+          $push: {
+            'dailyQuestSettings.questions': {
+              question,
+              choices: rawLines,
+              answerIndex: correctNum - 1,
+            },
+          },
+        }
+      );
+
+      return interaction.reply({
+        content:
+          `✅ เพิ่มคำถามใหม่ลงคลังภารกิจรายวันเรียบร้อยแล้ว!\n` +
+          `❓ **โจทย์:** ${question}\n` +
+          rawLines.map((c, i) => `> ${i + 1}. ${c} ${i === correctNum - 1 ? '✅' : ''}`).join('\n'),
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    if (category === 'daily_pts') {
+      const charId = mode;
+      const targetUserId = param1;
+      const rawVal = interaction.fields.getTextInputValue('pts_action').trim();
+
+      const char = await Character.findById(charId);
+      if (!char) {
+        return interaction.reply({ content: '⚠️ ไม่พบตัวละครนี้', flags: [MessageFlags.Ephemeral] });
+      }
+
+      let record = await DailyQuest.findOne({ guildId, characterId: char._id });
+      if (!record) {
+        record = await DailyQuest.create({ guildId, characterId: char._id, userId: targetUserId, goodKidPoints: 0 });
+      }
+
+      if (rawVal === '0') {
+        record.goodKidPoints = 0;
+      } else {
+        const delta = parseInt(rawVal, 10);
+        if (isNaN(delta)) {
+          return interaction.reply({
+            content: '❌ รูปแบบไม่ถูกต้อง กรุณาใส่ตัวเลขเช่น `+5`, `-3` หรือ `0` เพื่อล้างแต้ม',
+            flags: [MessageFlags.Ephemeral],
+          });
+        }
+        record.goodKidPoints = Math.max(0, record.goodKidPoints + delta);
+      }
+      await record.save();
+
+      return interaction.reply({
+        content: `✅ อัปเดต **แต้มเด็กดี** ของตัวละคร **${char.name}** (<@${targetUserId}>) เรียบร้อยแล้ว! (คงเหลือ: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
 
     if (category === 'tax_personal') {
       const parseTier = (raw, fallbackMax, fallbackRate) => {
@@ -2301,7 +2604,7 @@ export async function handleStaffInteraction(interaction) {
 export default {
   data: new SlashCommandBuilder()
     .setName('สตาฟ')
-    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, เงินเดือน, ภาษี, หวย, สัตว์เลี้ยง)'),
+    .setDescription('เปิดแผงควบคุมสำหรับสตาฟ (นาฬิกาโรล, โปรไฟล์, เงิน, ไอเท็ม, เงินเดือน, ภาษี, หวย, สัตว์เลี้ยง, ภารกิจ)'),
 
   async execute(interaction) {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });

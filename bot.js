@@ -27,6 +27,7 @@ import lotteryCommand, { handleLotteryInteraction } from './commands/lottery.js'
 import petCommand, { handlePetInteraction } from './commands/pet.js';
 import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } from './commands/payroll_tax.js';
 import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
+import dailyCommand, { handleDailyInteraction } from './commands/daily.js';
 import { runAutomatedLotteryDraws } from './commands/lottery.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
@@ -61,6 +62,7 @@ commands.set(lotteryCommand.data.name, lotteryCommand);
 commands.set(petCommand.data.name, petCommand);
 commands.set(payrollCommand.data.name, payrollCommand);
 commands.set(menuCommand.data.name, menuCommand);
+commands.set(dailyCommand.data.name, dailyCommand);
 
 // ผูกเข้า client.commands เพื่อให้ปุ่มใน /เมนูผู้เล่น เรียกใช้งานคำสั่งอื่นๆ ได้
 client.commands = commands;
@@ -167,6 +169,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (interaction.customId?.startsWith('payroll_')) {
       await handlePayrollInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('daily_')) {
+      await handleDailyInteraction(interaction);
       return;
     }
 
