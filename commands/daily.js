@@ -8,9 +8,6 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle,
   MessageFlags,
 } from 'discord.js';
 import GuildConfig from '../models/GuildConfig.js';
@@ -18,129 +15,209 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import DailyQuest from '../models/DailyQuest.js';
 import { getActiveCharacter } from './char.js';
 
-const activeSessions = new Map();
+const DEFAULT_QUESTIONS = [
+  {
+    question: 'ถ้าเจอผู้เล่นใหม่กำลังสับสนระบบในเซิร์ฟเวอร์ ควรทำอย่างไร?',
+    choices: [
+      'แนะนำวิธีใช้งานเบื้องต้นอย่างสุภาพ',
+      'แกล้งหลอกให้โอนเงินทั้งหมดให้เรา',
+      'เมินเฉยและด่าซ้ำ',
+      'สแปมข้อความรัวๆ ใส่',
+    ],
+    answerIndex: 0,
+  },
+  {
+    question: 'การโรลเพลย์ (Roleplay) ที่ดีควรคำนึงถึงสิ่งใดเป็นสำคัญ?',
+    choices: [
+      'เอาชนะทุกสถานการณ์โดยไม่สนเหตุผล (Godmodding)',
+      'เคารพกติกา เนื้อเรื่อง และความรู้สึกของผู้เล่นอื่น',
+      'นำข้อมูลนอกบทบาท (OOC) มาใช้เอาเปรียบในบทบาท (IC)',
+      'พิมพ์คำหยาบคายใส่คนอื่นตลอดเวลา',
+    ],
+    answerIndex: 1,
+  },
+  {
+    question: 'เมื่อตัวละครได้รับบาดเจ็บหนักจากการต่อสู้ในโรล ควรทำอย่างไร?',
+    choices: [
+      'ทำเป็นไม่รู้สึกอะไรแล้ววิ่งหนีไปทันที',
+      'โรลเพลย์อาการบาดเจ็บตามความสมจริงหรือไปรักษาตัว',
+      'ลบบัญชีตัวละครทิ้งทันที',
+      'โวยวายใส่สตาฟในช่องแชทหลัก',
+    ],
+    answerIndex: 1,
+  },
+];
 
-export function getBangkokDateKey() {
+const CARD_ICON_POOLS = [
+  ['⚔️', '🛡️', '💎'],
+  ['🧪', '📜', '👑'],
+  ['🔥', '💧', '🌿'],
+  ['🍎', '🍇', '🍒'],
+  ['🐱', '🐶', '🦊'],
+];
+
+// เก็บสถานะกระดานไพ่ 6 ใบชั่วคราวต่อตัวละคร
+const memoryGameState = new Map();
+
+function getTodayBangkokKey() {
   const now = new Date();
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Bangkok',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-  const y = parts.find((p) => p.type === 'year').value;
-  const m = parts.find((p) => p.type === 'month').value;
-  const d = parts.find((p) => p.type === 'day').value;
+  const bangkokMs = now.getTime() + 7 * 60 * 60 * 1000;
+  const bkkDate = new Date(bangkokMs);
+  const y = bkkDate.getUTCFullYear();
+  const m = String(bkkDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(bkkDate.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
-function getTimeUntilResetText() {
+function getSecondsUntilMidnightBangkok() {
   const now = new Date();
-  const bkkNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
-  const nextMidnight = new Date(bkkNow);
-  nextMidnight.setHours(24, 0, 0, 0);
-  const diffMs = Math.max(0, nextMidnight - bkkNow);
-  const hrs = Math.floor(diffMs / 3600000);
-  const mins = Math.floor((diffMs % 3600000) / 60000);
+  const bangkokMs = now.getTime() + 7 * 60 * 60 * 1000;
+  const bkkDate = new Date(bangkokMs);
+  const nextMidnightBkk = Date.UTC(
+    bkkDate.getUTCFullYear(),
+    bkkDate.getUTCMonth(),
+    bkkDate.getUTCDate() + 1,
+    0,
+    0,
+    0
+  );
+  return Math.max(1, Math.floor((nextMidnightBkk - bangkokMs) / 1000));
+}
+
+function formatCountdown(totalSec) {
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   return `${hrs} ชั่วโมง ${mins} นาที`;
 }
 
-function evaluateCodeGuess(secret, guess) {
-  const hints = ['⬛', '⬛', '⬛'];
-  const secretUsed = [false, false, false];
-  const guessUsed = [false, false, false];
-
-  for (let i = 0; i < 3; i++) {
-    if (guess[i] === secret[i]) {
-      hints[i] = '🟩';
-      secretUsed[i] = true;
-      guessUsed[i] = true;
-    }
+function createShuffledBoard() {
+  const pool = CARD_ICON_POOLS[crypto.randomInt(0, CARD_ICON_POOLS.length)];
+  const cards = [...pool, ...pool];
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [cards[i], cards[j]] = [cards[j], cards[i]];
   }
-  for (let i = 0; i < 3; i++) {
-    if (guessUsed[i]) continue;
-    for (let j = 0; j < 3; j++) {
-      if (!secretUsed[j] && guess[i] === secret[j]) {
-        hints[i] = '🟨';
-        secretUsed[j] = true;
-        break;
-      }
-    }
-  }
-  return hints.join(' ');
+  return cards;
 }
 
-function buildSimpleV2Card(color, text, actionRow = null) {
-  const container = new ContainerBuilder()
-    .setAccentColor(color)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
-
-  if (actionRow) {
-    container
-      .addSeparatorComponents(
-        new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-      )
-      .addActionRowComponents(actionRow);
-  }
-  return container;
-}
-
-async function buildDailyPanel(guildId, userId, char, config) {
-  const currencyName = config?.currencyName || 'เหรียญทอง';
-  const currencyIcon = config?.currencyIcon || '🪙';
-  const dqCfg = config?.dailyQuestSettings || {};
-  const minigameReward = dqCfg.minigameReward ?? 150;
-  const quizPointsReward = dqCfg.quizPointsReward ?? 1;
-  const questionsCount = (dqCfg.questions || []).length;
-
-  let record = await DailyQuest.findOne({ guildId, characterId: char._id });
+async function getOrCreateDailyRecord(guildId, userId, characterId) {
+  const todayKey = getTodayBangkokKey();
+  let record = await DailyQuest.findOne({ guildId, characterId });
   if (!record) {
     record = await DailyQuest.create({
       guildId,
-      characterId: char._id,
       userId,
+      characterId,
       goodKidPoints: 0,
+      lastResetDate: todayKey,
+      minigameDoneToday: false,
+      quizDoneToday: false,
+      todayQuestionIndex: -1,
     });
+  } else if (record.lastResetDate !== todayKey) {
+    record.lastResetDate = todayKey;
+    record.minigameDoneToday = false;
+    record.quizDoneToday = false;
+    record.todayQuestionIndex = -1;
+    await record.save();
   }
+  return record;
+}
 
-  const todayKey = getBangkokDateKey();
-  const alreadyDoneToday = record.lastCompletedDate === todayKey;
-  const resetIn = getTimeUntilResetText();
+function buildMemoryBoardRows(charId, gameState, disableAll = false) {
+  const { cards, matched, flipped, mismatch } = gameState;
+  const rows = [];
 
-  const statusLine = alreadyDoneToday
-    ? `✅ **สถานะวันนี้ (${todayKey}):** ทำภารกิจรายวันเรียบร้อยแล้ว (${record.lastCompletedType === 'minigame' ? '🎮 มินิเกม' : '📚 ตอบคำถาม'})\n⏳ **รีเซ็ตภารกิจรอบใหม่ในอีก:** \`${resetIn}\` *(เวลา 00:00 น. เวลาไทย)*`
-    : `🟢 **สถานะวันนี้ (${todayKey}):** ยังไม่ได้ทำภารกิจ *(เลือกทำได้ 1 แบบต่อวัน รีเซ็ตเวลา 00:00 น. เวลาไทย)*`;
+  for (let r = 0; r < 2; r++) {
+    const row = new ActionRowBuilder();
+    for (let c = 0; c < 3; c++) {
+      const idx = r * 3 + c;
+      const isMatched = matched.includes(idx);
+      const isFlipped = flipped.includes(idx);
+      const isMismatch = mismatch.includes(idx);
+
+      let label = '🃏';
+      let style = ButtonStyle.Secondary;
+      let disabled = disableAll;
+
+      if (isMatched) {
+        label = cards[idx];
+        style = ButtonStyle.Success;
+        disabled = true;
+      } else if (isMismatch) {
+        label = cards[idx];
+        style = ButtonStyle.Danger;
+      } else if (isFlipped) {
+        label = cards[idx];
+        style = ButtonStyle.Primary;
+        disabled = true;
+      }
+
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`daily_mem_flip:${charId}:${idx}`)
+          .setLabel(label)
+          .setStyle(style)
+          .setDisabled(disabled)
+      );
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+export async function buildDailyPanel(guildId, userId, char, config) {
+  const record = await getOrCreateDailyRecord(guildId, userId, char._id);
+  const currencyName = config?.currencyName || 'เหรียญทอง';
+  const currencyIcon = config?.currencyIcon || '🪙';
+  const minigameReward = config?.dailyQuestSettings?.minigameReward ?? 150;
+  const quizPointsReward = config?.dailyQuestSettings?.quizPointsReward ?? 1;
+  const countdownText = formatCountdown(getSecondsUntilMidnightBangkok());
+
+  const mgStatus = record.minigameDoneToday
+    ? `✅ **สำเร็จแล้ววันนี้** *(รับเงินรางวัล ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName} เรียบร้อย)*`
+    : `⬜ **ยังไม่ทำ** *(รางวัลการันตี 100%: ${currencyIcon} \`${minigameReward.toLocaleString()}\` ${currencyName})*`;
+
+  const qzStatus = record.quizDoneToday
+    ? `✅ **สำเร็จแล้ววันนี้** *(รับ \`+${quizPointsReward}\` แต้มเด็กดีเรียบร้อย)*`
+    : `⬜ **ยังไม่ทำ** *(รางวัล: \`+${quizPointsReward}\` แต้มเด็กดี)*`;
 
   const container = new ContainerBuilder()
-    .setAccentColor(alreadyDoneToday ? 0x64748b : 0x22c55e)
+    .setAccentColor(0x10b981)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `### 📅 ภารกิจรายวันของ **${char.name}**\n` +
-          `🌟 **แต้มเด็กดีสะสมปัจจุบัน:** **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม\n` +
-          `${statusLine}\n\n` +
-          `**1️⃣ แบบมินิเกม (ถอดรหัสหีบสมบัติ 3 หลัก)**\n` +
-          `> ทายรหัสลับตัวเลข 3 หลักให้ถูกต้องภายใน 4 ครั้ง รับเงินรางวัลทันที ${currencyIcon} **\`${minigameReward.toLocaleString()}\`** ${currencyName}\n\n` +
-          `**2️⃣ แบบตอบคำถาม (สะสมแต้มเด็กดี)**\n` +
-          `> สุ่มตอบคำถามวัดความรู้รอบตัวและกติกา 1 ข้อ ตอบถูกรับ **\`+${quizPointsReward}\` แต้มเด็กดี** *(มีคำถามในคลัง ${questionsCount} ข้อ)*`
+        `### 📅 ภารกิจรายวัน (Daily Quests)\n` +
+          `👤 **ตัวละคร:** ${char.name} (<@${userId}>)\n` +
+          `🌟 **แต้มเด็กดีสะสมทั้งหมด:** **\`${(record.goodKidPoints || 0).toLocaleString()}\`** แต้ม\n` +
+          `⏳ **รีเซ็ตภารกิจรอบถัดไปในอีก:** \`${countdownText}\` *(เวลา 00:00 น. เวลาไทย)*\n\n` +
+          `1️⃣ **มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)**\n` +
+          `> ${mgStatus}\n\n` +
+          `2️⃣ **ตอบคำถามประจำวัน (รับแต้มเด็กดี)**\n` +
+          `> ${qzStatus}`
       )
     )
     .addSeparatorComponents(
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
-    )
-    .addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('daily_start_minigame')
-          .setLabel(`🎮 เลือกมินิเกม (+${minigameReward.toLocaleString()} ${currencyName})`.slice(0, 80))
-          .setStyle(ButtonStyle.Primary)
-          .setDisabled(alreadyDoneToday),
-        new ButtonBuilder()
-          .setCustomId('daily_start_quiz')
-          .setLabel(`📚 เลือกตอบคำถาม (+${quizPointsReward} แต้มเด็กดี)`.slice(0, 80))
-          .setStyle(ButtonStyle.Success)
-          .setDisabled(alreadyDoneToday || questionsCount === 0)
-      )
     );
+
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`daily_start_minigame:${char._id}`)
+        .setLabel(record.minigameDoneToday ? '✅ เล่นมินิเกมแล้ว' : '🃏 เล่นมินิเกมจับคู่ไพ่ (รับเงิน)')
+        .setStyle(record.minigameDoneToday ? ButtonStyle.Secondary : ButtonStyle.Success)
+        .setDisabled(record.minigameDoneToday),
+      new ButtonBuilder()
+        .setCustomId(`daily_start_quiz:${char._id}`)
+        .setLabel(record.quizDoneToday ? '✅ ตอบคำถามแล้ว' : '❓ ตอบคำถาม (รับแต้มเด็กดี)')
+        .setStyle(record.quizDoneToday ? ButtonStyle.Secondary : ButtonStyle.Primary)
+        .setDisabled(record.quizDoneToday),
+      new ButtonBuilder()
+        .setCustomId(`daily_refresh:${char._id}`)
+        .setLabel('🔄 รีเฟรช')
+        .setStyle(ButtonStyle.Secondary)
+    )
+  );
 
   return container;
 }
@@ -149,322 +226,259 @@ export async function handleDailyInteraction(interaction) {
   const guildId = interaction.guild.id;
   const userId = interaction.user.id;
   const config = await GuildConfig.findOne({ guildId });
-  const char = await getActiveCharacter(guildId, userId, interaction.member);
-
-  if (!char) {
-    return interaction.reply({
-      content: '⚠️ คุณยังไม่มีตัวละครที่อนุมัติ กรุณาสร้างตัวละครก่อนทำภารกิจรายวัน',
-      flags: [MessageFlags.Ephemeral],
-    });
-  }
-
   const currencyName = config?.currencyName || 'เหรียญทอง';
   const currencyIcon = config?.currencyIcon || '🪙';
-  const dqCfg = config?.dailyQuestSettings || {};
-  const minigameReward = dqCfg.minigameReward ?? 150;
-  const quizPointsReward = dqCfg.quizPointsReward ?? 1;
-  const todayKey = getBangkokDateKey();
 
-  const record = await DailyQuest.findOneAndUpdate(
-    { guildId, characterId: char._id },
-    { $setOnInsert: { userId, goodKidPoints: 0 } },
-    { upsert: true, new: true }
-  );
+  if (interaction.isButton()) {
+    // รีเฟรชหน้าภารกิจรายวัน
+    if (interaction.customId.startsWith('daily_refresh:')) {
+      const char = await getActiveCharacter(guildId, userId);
+      if (!char) {
+        return interaction.reply({ content: '⚠️ ไม่พบตัวละครที่ใช้งานอยู่', flags: [MessageFlags.Ephemeral] });
+      }
+      const container = await buildDailyPanel(guildId, userId, char, config);
+      return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
+    }
 
-  // ============================================================================
-  // 1. เริ่มหรือเล่นต่อมินิเกมถอดรหัส 3 หลัก
-  // ============================================================================
-  if (interaction.isButton() && interaction.customId === 'daily_start_minigame') {
-    if (record.lastCompletedDate === todayKey) {
+    // เริ่มมินิเกมจับคู่ไพ่ 6 ใบ (3 คู่)
+    if (interaction.customId.startsWith('daily_start_minigame:')) {
+      const charId = interaction.customId.split(':')[1];
+      const record = await getOrCreateDailyRecord(guildId, userId, charId);
+
+      if (record.minigameDoneToday) {
+        return interaction.reply({
+          content: '✅ คุณทำมินิเกมประจำวันนี้สำเร็จไปแล้ว กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      const stateKey = `${guildId}:${charId}`;
+      const gameState = {
+        cards: createShuffledBoard(),
+        matched: [],
+        flipped: [],
+        mismatch: [],
+        moves: 0,
+      };
+      memoryGameState.set(stateKey, gameState);
+
+      const minigameReward = config?.dailyQuestSettings?.minigameReward ?? 150;
+      const boardRows = buildMemoryBoardRows(charId, gameState, false);
+
       return interaction.reply({
-        content: `⏳ วันนี้ตัวละคร **${char.name}** ทำภารกิจรายวันไปแล้วครับ (รีเซ็ตเวลา 00:00 น. เวลาไทย)`,
+        content:
+          `### 🃏 มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)\n` +
+          `• กติกา: กดเปิดไพ่ทีละใบเพื่อจับคู่สัญลักษณ์ที่เหมือนกันให้ครบทั้ง **3 คู่** *(ไม่จำกัดจำนวนครั้งที่เปิด การันตีรับเงินรางวัล 100%)*\n` +
+          `• รางวัลเมื่อจับคู่ครบ: ${currencyIcon} **\`${minigameReward.toLocaleString()}\`** ${currencyName}\n` +
+          `• ความคืบหน้า: จับคู่ได้แล้ว **\`0 / 3\`** คู่`,
+        components: boardRows,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    const sessionKey = `${guildId}:${char._id}`;
-    let session = activeSessions.get(sessionKey);
-    if (!session || session.type !== 'minigame' || session.dateKey !== todayKey) {
-      const secret = String(crypto.randomInt(0, 1000)).padStart(3, '0');
-      session = { type: 'minigame', dateKey: todayKey, secret, attempts: [] };
-      activeSessions.set(sessionKey, session);
-    }
+    // กดเปิดไพ่แต่ละใบในกระดาน
+    if (interaction.customId.startsWith('daily_mem_flip:')) {
+      const [, charId, idxStr] = interaction.customId.split(':');
+      const cardIdx = parseInt(idxStr, 10);
+      const stateKey = `${guildId}:${charId}`;
 
-    const historyText = session.attempts.length
-      ? session.attempts
-          .map((a, idx) => `ครั้งที่ ${idx + 1}: \`[ ${a.guess.split('').join(' ')} ]\` ➔ ${a.hint}`)
-          .join('\n')
-      : '*ยังไม่มีประวัติการทาย กดปุ่มด้านล่างเพื่อใส่ตัวเลข 3 หลัก*';
+      const record = await getOrCreateDailyRecord(guildId, userId, charId);
+      if (record.minigameDoneToday) {
+        return interaction.update({
+          content: '✅ คุณทำมินิเกมประจำวันนี้สำเร็จไปแล้วครับ',
+          components: [],
+        });
+      }
 
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('daily_minigame_guess_btn')
-        .setLabel(`🔐 กรอกรหัส 3 หลัก (เหลือโอกาส ${4 - session.attempts.length}/4 ครั้ง)`)
-        .setStyle(ButtonStyle.Primary)
-    );
+      let gameState = memoryGameState.get(stateKey);
+      if (!gameState) {
+        gameState = {
+          cards: createShuffledBoard(),
+          matched: [],
+          flipped: [],
+          mismatch: [],
+          moves: 0,
+        };
+        memoryGameState.set(stateKey, gameState);
+      }
 
-    const card = buildSimpleV2Card(
-      0x3b82f6,
-      `### 🎮 มินิเกม: ถอดรหัสหีบสมบัติ 3 หลัก\n` +
-        `• **เป้าหมาย:** ทายเลขรหัสลับ 3 หลัก (\`000\` - \`999\`) ให้ถูกต้องภายใน **4 ครั้ง**\n` +
-        `• **ความหมายสัญลักษณ์:** 🟩 = ถูกตัวเลขและถูกตำแหน่ง | 🟨 = มีเลขนี้แต่ผิดตำแหน่ง | ⬛ = ไม่มีเลขนี้\n\n` +
-        `📜 **ประวัติการทายของคุณ:**\n${historyText}`,
-      row
-    );
+      // ถ้ากำลังแสดงคู่ที่เปิดผิดจากรอบก่อน ให้คว่ำคู่เก่ากลับก่อนแล้วเปิดใบใหม่ที่เพิ่งกด
+      if (gameState.mismatch.length > 0) {
+        gameState.mismatch = [];
+        gameState.flipped = [];
+      }
 
-    return interaction.update({
-      components: [card],
-      flags: [MessageFlags.IsComponentsV2],
-    });
-  }
+      if (gameState.matched.includes(cardIdx) || gameState.flipped.includes(cardIdx)) {
+        return interaction.deferUpdate();
+      }
 
-  if (interaction.isButton() && interaction.customId === 'daily_minigame_guess_btn') {
-    const modal = new ModalBuilder()
-      .setCustomId('daily_modal:minigame_guess')
-      .setTitle('🔐 กรอกรหัสผ่าน 3 หลัก (000 - 999)')
-      .addComponents(
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder()
-            .setCustomId('code_input')
-            .setLabel('ใส่ตัวเลข 3 หลัก (เช่น 482)')
-            .setStyle(TextInputStyle.Short)
-            .setMinLength(3)
-            .setMaxLength(3)
-            .setPlaceholder('000 - 999')
-            .setRequired(true)
-        )
-      );
-    return interaction.showModal(modal);
-  }
+      gameState.flipped.push(cardIdx);
+      gameState.moves += 1;
 
-  if (interaction.isModalSubmit() && interaction.customId === 'daily_modal:minigame_guess') {
-    if (record.lastCompletedDate === todayKey) {
-      return interaction.reply({
-        content: '⏳ วันนี้คุณทำภารกิจรายวันเสร็จสิ้นไปแล้วครับ',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
+      const minigameReward = config?.dailyQuestSettings?.minigameReward ?? 150;
 
-    const sessionKey = `${guildId}:${char._id}`;
-    const session = activeSessions.get(sessionKey);
-    if (!session || session.type !== 'minigame' || session.dateKey !== todayKey) {
-      return interaction.reply({
-        content: '⚠️ เซสชันมินิเกมหมดอายุ กรุณาพิมพ์ `/ภารกิจรายวัน` ใหม่อีกครั้ง',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
+      // เปิดใบที่ 1
+      if (gameState.flipped.length === 1) {
+        const boardRows = buildMemoryBoardRows(charId, gameState, false);
+        return interaction.update({
+          content:
+            `### 🃏 มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)\n` +
+            `• เปิดไพ่ใบแรกได้ **${gameState.cards[cardIdx]}** — กรุณากดเลือกเปิดไพ่ใบที่ 2 เพื่อจับคู่!\n` +
+            `• ความคืบหน้า: จับคู่ได้แล้ว **\`${gameState.matched.length / 2} / 3\`** คู่ *(จำนวนครั้งที่เปิด: ${gameState.moves})*`,
+          components: boardRows,
+        });
+      }
 
-    const rawGuess = interaction.fields.getTextInputValue('code_input').trim();
-    if (!/^\d{3}$/.test(rawGuess)) {
-      return interaction.reply({
-        content: '❌ กรุณากรอกเฉพาะตัวเลข 3 หลักเท่านั้น (เช่น `059` หรือ `724`)',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
+      // เปิดครบ 2 ใบ -> ตรวจว่าตรงคู่หรือไม่
+      const [firstIdx, secondIdx] = gameState.flipped;
+      const isPairMatch = gameState.cards[firstIdx] === gameState.cards[secondIdx];
 
-    const hint = evaluateCodeGuess(session.secret, rawGuess);
-    session.attempts.push({ guess: rawGuess, hint });
+      if (isPairMatch) {
+        gameState.matched.push(firstIdx, secondIdx);
+        gameState.flipped = [];
 
-    // กรณีทายถูก!
-    if (rawGuess === session.secret) {
-      activeSessions.delete(sessionKey);
-      record.lastCompletedDate = todayKey;
-      record.lastCompletedType = 'minigame';
-      await record.save();
+        // ครบทั้ง 3 คู่ (6 ใบ) -> จบเกมและแจกเงินรางวัลทันที!
+        if (gameState.matched.length >= 6) {
+          record.minigameDoneToday = true;
+          await record.save();
+          memoryGameState.delete(stateKey);
 
-      const wallet = await CharacterWallet.findOneAndUpdate(
-        { characterId: char._id, guildId },
-        { $inc: { balance: minigameReward }, $setOnInsert: { userId } },
-        { upsert: true, new: true }
-      );
+          const wallet = await CharacterWallet.findOneAndUpdate(
+            { characterId: charId, guildId },
+            { $inc: { balance: minigameReward }, $setOnInsert: { userId } },
+            { upsert: true, new: true }
+          );
 
-      const card = buildSimpleV2Card(
-        0x22c55e,
-        `### 🎉 ปลดล็อกหีบสมบัติสำเร็จ! รหัสที่ถูกต้องคือ **\`${session.secret}\`**\n` +
-          `> • ตัวละคร **${char.name}** ได้รับรางวัลภารกิจรายวัน: ${currencyIcon} **\`+${minigameReward.toLocaleString()}\`** ${currencyName}\n` +
-          `> • ยอดเงินคงเหลือปัจจุบัน: ${currencyIcon} \`${wallet.balance.toLocaleString()}\` ${currencyName}\n` +
-          `> • ภารกิจรายวันของวันนี้เสร็จสิ้นแล้ว (รีเซ็ตใหม่เวลา 00:00 น. เวลาไทย)`
-      );
+          const finalRows = buildMemoryBoardRows(charId, gameState, true);
 
+          return interaction.update({
+            content:
+              `🎉 **จับคู่ไพ่ครบทั้ง 3 คู่สำเร็จแล้ว!** *(เปิดทั้งหมด ${gameState.moves} ครั้ง)*\n` +
+              `💰 ได้รับเงินรางวัลภารกิจรายวัน: ${currencyIcon} **+${minigameReward.toLocaleString()}** ${currencyName}\n` +
+              `💳 ยอดเงินคงเหลือในกระเป๋า: ${currencyIcon} \`${wallet.balance.toLocaleString()}\` ${currencyName}`,
+            components: finalRows,
+          });
+        }
+
+        const boardRows = buildMemoryBoardRows(charId, gameState, false);
+        return interaction.update({
+          content:
+            `### 🃏 มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)\n` +
+            `✨ **จับคู่สำเร็จ! (${gameState.cards[firstIdx]} ${gameState.cards[secondIdx]})** — กดเปิดไพ่ใบต่อไปได้เลย!\n` +
+            `• ความคืบหน้า: จับคู่ได้แล้ว **\`${gameState.matched.length / 2} / 3\`** คู่ *(จำนวนครั้งที่เปิด: ${gameState.moves})*`,
+          components: boardRows,
+        });
+      }
+
+      // ไม่ตรงคู่ -> โชว์สีแดงให้จำตำแหน่ง แล้วกดเปิดใบถัดไปไพ่จะคว่ำกลับอัตโนมัติ
+      gameState.mismatch = [firstIdx, secondIdx];
+      gameState.flipped = [];
+
+      const boardRows = buildMemoryBoardRows(charId, gameState, false);
       return interaction.update({
-        components: [card],
-        flags: [MessageFlags.IsComponentsV2],
+        content:
+          `### 🃏 มินิเกมจับคู่ไพ่ความจำ (6 ใบ / 3 คู่)\n` +
+          `❌ **ยังไม่ตรงคู่!** (${gameState.cards[firstIdx]} กับ ${gameState.cards[secondIdx]}) — จำตำแหน่งไว้แล้วกดเปิดไพ่ใบถัดไปได้เลย\n` +
+          `• ความคืบหน้า: จับคู่ได้แล้ว **\`${gameState.matched.length / 2} / 3\`** คู่ *(จำนวนครั้งที่เปิด: ${gameState.moves})*`,
+        components: boardRows,
       });
     }
 
-    // กรณีใช้ครบ 4 ครั้งแล้วยังไม่ถูก
-    if (session.attempts.length >= 4) {
-      activeSessions.delete(sessionKey);
-      record.lastCompletedDate = todayKey;
-      record.lastCompletedType = 'minigame';
-      await record.save();
+    // เริ่มตอบคำถามประจำวัน (รับแต้มเด็กดี)
+    if (interaction.customId.startsWith('daily_start_quiz:')) {
+      const charId = interaction.customId.split(':')[1];
+      const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-      const historyText = session.attempts
-        .map((a, idx) => `ครั้งที่ ${idx + 1}: \`[ ${a.guess.split('').join(' ')} ]\` ➔ ${a.hint}`)
+      if (record.quizDoneToday) {
+        return interaction.reply({
+          content: '✅ คุณตอบคำถามประจำวันนี้ไปแล้ว กรุณารอรีเซ็ตเวลา 00:00 น. ครับ',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+
+      const customQuestions = config?.dailyQuestSettings?.questions || [];
+      const pool = customQuestions.length > 0 ? customQuestions : DEFAULT_QUESTIONS;
+
+      if (record.todayQuestionIndex < 0 || record.todayQuestionIndex >= pool.length) {
+        record.todayQuestionIndex = crypto.randomInt(0, pool.length);
+        await record.save();
+      }
+
+      const qObj = pool[record.todayQuestionIndex];
+      const choicesText = qObj.choices
+        .map((c, idx) => `**${idx + 1}.** ${c}`)
         .join('\n');
 
-      const card = buildSimpleV2Card(
-        0xef4444,
-        `### 💥 เสียใจด้วย! หีบสมบัติล็อกถาวรแล้ว *(ใช้โอกาสครบ 4 ครั้ง)*\n` +
-          `🔑 รหัสที่ถูกต้องคือ **\`${session.secret}\`**\n\n` +
-          `📜 **ประวัติการทายของคุณ:**\n${historyText}\n\n` +
-          `> *ใช้สิทธิ์ภารกิจรายวันของวันนี้ไปแล้ว กลับมาลองใหม่พรุ่งนี้เวลา 00:00 น. (เวลาไทย) นะครับ!*`
+      const row = new ActionRowBuilder().addComponents(
+        qObj.choices.map((_, idx) =>
+          new ButtonBuilder()
+            .setCustomId(`daily_answer_quiz:${charId}:${idx}`)
+            .setLabel(`ข้อที่ ${idx + 1}`)
+            .setStyle(ButtonStyle.Primary)
+        )
       );
 
-      return interaction.update({
-        components: [card],
-        flags: [MessageFlags.IsComponentsV2],
-      });
-    }
-
-    const historyText = session.attempts
-      .map((a, idx) => `ครั้งที่ ${idx + 1}: \`[ ${a.guess.split('').join(' ')} ]\` ➔ ${a.hint}`)
-      .join('\n');
-
-    const row = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId('daily_minigame_guess_btn')
-        .setLabel(`🔐 ทายครั้งต่อไป (เหลือโอกาส ${4 - session.attempts.length}/4 ครั้ง)`)
-        .setStyle(ButtonStyle.Primary)
-    );
-
-    const card = buildSimpleV2Card(
-      0x3b82f6,
-      `### 🎮 มินิเกม: ถอดรหัสหีบสมบัติ 3 หลัก\n` +
-        `• **ความหมายสัญลักษณ์:** 🟩 = ถูกตัวเลขและถูกตำแหน่ง | 🟨 = มีเลขนี้แต่ผิดตำแหน่ง | ⬛ = ไม่มีเลขนี้\n\n` +
-        `📜 **ประวัติการทายของคุณ:**\n${historyText}`,
-      row
-    );
-
-    return interaction.update({
-      components: [card],
-      flags: [MessageFlags.IsComponentsV2],
-    });
-  }
-
-  // ============================================================================
-  // 2. เริ่มภารกิจตอบคำถามสะสมแต้มเด็กดี
-  // ============================================================================
-  if (interaction.isButton() && interaction.customId === 'daily_start_quiz') {
-    if (record.lastCompletedDate === todayKey) {
       return interaction.reply({
-        content: `⏳ วันนี้ตัวละคร **${char.name}** ทำภารกิจรายวันไปแล้วครับ (รีเซ็ตเวลา 00:00 น. เวลาไทย)`,
+        content:
+          `### ❓ คำถามประจำวัน (รับแต้มเด็กดี)\n` +
+          `> **${qObj.question}**\n\n` +
+          `${choicesText}`,
+        components: [row],
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    const questions = dqCfg.questions || [];
-    if (!questions.length) {
-      return interaction.reply({
-        content: '⚠️ ยังไม่มีคำถามในระบบ กรุณาแจ้งสตาฟให้เพิ่มคำถามก่อน',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
+    // ตรวจคำตอบประจำวัน
+    if (interaction.customId.startsWith('daily_answer_quiz:')) {
+      const [, charId, ansIdxStr] = interaction.customId.split(':');
+      const chosenIdx = parseInt(ansIdxStr, 10);
+      const record = await getOrCreateDailyRecord(guildId, userId, charId);
 
-    const sessionKey = `${guildId}:${char._id}`;
-    let session = activeSessions.get(sessionKey);
-    if (!session || session.type !== 'quiz' || session.dateKey !== todayKey) {
-      const qIdx = crypto.randomInt(0, questions.length);
-      session = { type: 'quiz', dateKey: todayKey, qIdx };
-      activeSessions.set(sessionKey, session);
-    }
+      if (record.quizDoneToday) {
+        return interaction.update({
+          content: '✅ คุณตอบคำถามประจำวันนี้ไปแล้วครับ',
+          components: [],
+        });
+      }
 
-    const qObj = questions[session.qIdx] || questions[0];
-    const labels = ['ก', 'ข', 'ค', 'ง'];
+      const customQuestions = config?.dailyQuestSettings?.questions || [];
+      const pool = customQuestions.length > 0 ? customQuestions : DEFAULT_QUESTIONS;
+      const qIdx =
+        record.todayQuestionIndex >= 0 && record.todayQuestionIndex < pool.length
+          ? record.todayQuestionIndex
+          : 0;
+      const qObj = pool[qIdx];
 
-    const choiceButtons = qObj.choices.slice(0, 4).map((choiceText, i) =>
-      new ButtonBuilder()
-        .setCustomId(`daily_quiz_ans:${i}`)
-        .setLabel(`${labels[i]}. ${choiceText}`.slice(0, 80))
-        .setStyle(ButtonStyle.Secondary)
-    );
+      record.quizDoneToday = true;
+      const quizPointsReward = config?.dailyQuestSettings?.quizPointsReward ?? 1;
 
-    const card = buildSimpleV2Card(
-      0x10b981,
-      `### 📚 ภารกิจตอบคำถามสะสมแต้มเด็กดี\n` +
-        `❓ **คำถาม:** ${qObj.question}\n\n` +
-        qObj.choices
-          .slice(0, 4)
-          .map((c, i) => `**${labels[i]}.** ${c}`)
-          .join('\n') +
-        `\n\n> *เลือกคำตอบที่ถูกต้องเพียง 1 ครั้ง เพื่อรับ **+${quizPointsReward} แต้มเด็กดี***`,
-      new ActionRowBuilder().addComponents(choiceButtons)
-    );
+      if (chosenIdx === qObj.answerIndex) {
+        record.goodKidPoints = (record.goodKidPoints || 0) + quizPointsReward;
+        await record.save();
 
-    return interaction.update({
-      components: [card],
-      flags: [MessageFlags.IsComponentsV2],
-    });
-  }
+        return interaction.update({
+          content:
+            `🎉 **ตอบถูกต้อง!** (${qObj.choices[qObj.answerIndex]})\n` +
+            `🌟 ได้รับ **+${quizPointsReward} แต้มเด็กดี**! *(แต้มเด็กดีสะสมทั้งหมด: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม)*`,
+          components: [],
+        });
+      }
 
-  if (interaction.isButton() && interaction.customId.startsWith('daily_quiz_ans:')) {
-    if (record.lastCompletedDate === todayKey) {
-      return interaction.reply({
-        content: '⏳ วันนี้คุณทำภารกิจรายวันเสร็จสิ้นไปแล้วครับ',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const pickedIdx = parseInt(interaction.customId.split(':')[1], 10);
-    const sessionKey = `${guildId}:${char._id}`;
-    const session = activeSessions.get(sessionKey);
-    const questions = dqCfg.questions || [];
-
-    if (!session || session.type !== 'quiz' || session.dateKey !== todayKey || !questions.length) {
-      return interaction.reply({
-        content: '⚠️ เซสชันคำถามหมดอายุ กรุณาพิมพ์ `/ภารกิจรายวัน` ใหม่อีกครั้ง',
-        flags: [MessageFlags.Ephemeral],
-      });
-    }
-
-    const qObj = questions[session.qIdx] || questions[0];
-    const labels = ['ก', 'ข', 'ค', 'ง'];
-    const isCorrect = pickedIdx === qObj.answerIndex;
-
-    activeSessions.delete(sessionKey);
-    record.lastCompletedDate = todayKey;
-    record.lastCompletedType = 'quiz';
-
-    if (isCorrect) {
-      record.goodKidPoints += quizPointsReward;
       await record.save();
-
-      const card = buildSimpleV2Card(
-        0x22c55e,
-        `### 🌟 ตอบถูกต้อง! เก่งมาก!\n` +
-          `> • **คำถาม:** ${qObj.question}\n` +
-          `> • **คำตอบที่ถูก:** ${labels[qObj.answerIndex]}. ${qObj.choices[qObj.answerIndex]}\n` +
-          `> • ตัวละคร **${char.name}** ได้รับ **\`+${quizPointsReward}\` แต้มเด็กดี** (รวมสะสมทั้งหมด: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม)\n` +
-          `> • ภารกิจรายวันของวันนี้เสร็จสิ้นแล้ว (รีเซ็ตใหม่เวลา 00:00 น. เวลาไทย)`
-      );
-
       return interaction.update({
-        components: [card],
-        flags: [MessageFlags.IsComponentsV2],
+        content:
+          `❌ **ตอบผิด!** คำตอบที่ถูกต้องคือ: **${qObj.choices[qObj.answerIndex]}**\n` +
+          `*(วันนี้ไม่ได้รับแต้มเด็กดี สามารถกลับมาตอบใหม่ได้ในวันพรุ่งนี้หลังเวลา 00:00 น. ครับ)*`,
+        components: [],
       });
     }
-
-    await record.save();
-    const card = buildSimpleV2Card(
-      0xef4444,
-      `### ❌ ตอบผิด! น่าเสียดาย\n` +
-        `> • **คำถาม:** ${qObj.question}\n` +
-        `> • **คำตอบที่คุณเลือก:** ${labels[pickedIdx]}. ${qObj.choices[pickedIdx] || '-'}\n` +
-        `> • **เฉลยที่ถูกต้องคือ:** ${labels[qObj.answerIndex]}. ${qObj.choices[qObj.answerIndex]}\n` +
-        `> • แต้มเด็กดีสะสมคงเหลือ: **\`${record.goodKidPoints.toLocaleString()}\`** แต้ม *(กลับมาตอบใหม่พรุ่งนี้เวลา 00:00 น. เวลาไทย)*`
-    );
-
-    return interaction.update({
-      components: [card],
-      flags: [MessageFlags.IsComponentsV2],
-    });
   }
 }
 
 export default {
   data: new SlashCommandBuilder()
     .setName('ภารกิจรายวัน')
-    .setDescription('ทำภารกิจรายวัน (เลือกมินิเกมรับเงิน หรือ ตอบคำถามสะสมแต้มเด็กดี ได้ 1 ครั้งต่อวัน)'),
+    .setDescription('ทำภารกิจรายวัน (เล่นมินิเกมรับเงิน & ตอบคำถามรับแต้มเด็กดี)'),
 
   async execute(interaction) {
     const guildId = interaction.guild.id;
@@ -473,22 +487,22 @@ export default {
 
     if (!config) {
       return interaction.reply({
-        content: '⚠️ เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่า กรุณาพิมพ์ `/ตั้งค่า` ก่อน',
+        content: '⚠️ เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่า กรุณาแจ้งสตาฟพิมพ์ `/ตั้งค่า` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    const char = await getActiveCharacter(guildId, userId, interaction.member);
+    const char = await getActiveCharacter(guildId, userId);
     if (!char) {
       return interaction.reply({
-        content: '⚠️ คุณยังไม่มีตัวละครที่อนุมัติ กรุณาสร้างตัวละครผ่านคำสั่ง `/ตัวละคร` ก่อน',
+        content: '⚠️ คุณยังไม่มีตัวละครที่ผ่านการอนุมัติ กรุณาสร้างตัวละครผ่าน `/ลงทะเบียน` ก่อน',
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    const panel = await buildDailyPanel(guildId, userId, char, config);
+    const container = await buildDailyPanel(guildId, userId, char, config);
     return interaction.reply({
-      components: [panel],
+      components: [container],
       flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
     });
   },
