@@ -495,7 +495,7 @@ export async function handleDailyInteraction(interaction) {
       return interaction.update({
         content:
           `❌ **ตอบผิด!** คำตอบที่ถูกต้องคือ: **${qObj.choices[qObj.answerIndex]}**\n` +
-          `*(วันนี้ไม่ได้รับแต้มเด็กดี สามารถกลับมาเลือกทำภารกิจใหม่ได้ในวันพรุ่งนี้หลังเวลา 00:00 น.)*`,
+          `*(วันนี้ไม่ได้รับแต้มเด็กดี สามารถกลับมาเลือกทำภารกิจใหม่ได้ในวันพรุ่งนี้หลังเวลา 00:00 น. ครับ)*`,
         components: [],
       });
     }
