@@ -910,12 +910,12 @@ export async function handleStaffInteraction(interaction) {
 
       const modal = new ModalBuilder()
         .setCustomId('staff_modal:tax_personal:brackets')
-        .setTitle('📊 ปรับภาษีเงินได้บุคคลธรรมดา (4 ขั้น)')
+        .setTitle('📊 ปรับภาษีบุคคลธรรมดา (4 ขั้น)')
         .addComponents(
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('tier_1')
-              .setLabel('ขั้น 1: รายได้สูงสุด - อัตรา% (เช่น 1000 - 0)')
+              .setLabel('ขั้น 1: รายได้สูงสุด - % (เช่น 1000 - 0)')
               .setStyle(TextInputStyle.Short)
               .setValue(`${b0.max ?? 1000} - ${b0.rate}`)
               .setRequired(true)
@@ -923,7 +923,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('tier_2')
-              .setLabel('ขั้น 2: รายได้สูงสุด - อัตรา% (เช่น 5000 - 5)')
+              .setLabel('ขั้น 2: รายได้สูงสุด - % (เช่น 5000 - 5)')
               .setStyle(TextInputStyle.Short)
               .setValue(`${b1.max ?? 5000} - ${b1.rate}`)
               .setRequired(true)
@@ -931,7 +931,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('tier_3')
-              .setLabel('ขั้น 3: รายได้สูงสุด - อัตรา% (เช่น 15000 - 10)')
+              .setLabel('ขั้น 3: รายได้สูงสุด - % (เช่น 15000 - 10)')
               .setStyle(TextInputStyle.Short)
               .setValue(`${b2.max ?? 15000} - ${b2.rate}`)
               .setRequired(true)
@@ -939,7 +939,7 @@ export async function handleStaffInteraction(interaction) {
           new ActionRowBuilder().addComponents(
             new TextInputBuilder()
               .setCustomId('tier_4_rate')
-              .setLabel('ขั้น 4 (เกินขั้น 3 ขึ้นไป): อัตราภาษี % (เช่น 15)')
+              .setLabel('ขั้น 4 (เกินขั้น 3): อัตราภาษี % (เช่น 15)')
               .setStyle(TextInputStyle.Short)
               .setValue(String(b3.rate ?? 15))
               .setRequired(true)
