@@ -54,7 +54,7 @@ export const PET_SPECIES = [
   { key: 'shrimp', icon: '🦐', name: 'กุ้ง' },
   { key: 'crab', icon: '🦀', name: 'ปู' },
   { key: 'turtle', icon: '🐢', name: 'เต่า' },
-  { key: 'jellyfish', icon: '🐙', name: 'แมงกะพรุน' },
+  { key: 'jellyfish', icon: '🐙', name: 'หมึกยักษ์' },
   { key: 'lizard', icon: '🦎', name: 'กิ้งก่า' },
   { key: 'frog', icon: '🐸', name: 'กบ' },
   { key: 'snake', icon: '🐍', name: 'งู' },

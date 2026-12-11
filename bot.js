@@ -92,9 +92,9 @@ client.once(Events.ClientReady, async (readyClient) => {
     runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax interval error:', err));
   }, 60 * 60 * 1000);
   setInterval(() => {
-  runAutomatedPayrollAndTax(client);
-  runAutomatedLotteryDraws(client);
-}, 60 * 1000);
+    runAutomatedPayrollAndTax(client);
+    runAutomatedLotteryDraws(client);
+  }, 60 * 1000);
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -280,7 +280,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await interaction.reply({
         content: '❌ เกิดข้อผิดพลาดในการประมวลผล กรุณาลองใหม่อีกครั้ง',
         flags: [MessageFlags.Ephemeral],
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 });
