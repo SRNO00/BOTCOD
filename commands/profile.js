@@ -16,25 +16,20 @@ import {
 import GuildConfig from '../models/GuildConfig.js';
 import PlayerInventory from '../models/PlayerInventory.js';
 import { getActiveCharacter } from './char.js';
+import { getRoleplayDateTime } from '../utils/rpTime.js'; // ⚠️ หาก rpTime.js อยู่นอกโฟลเดอร์ utils ให้เปลี่ยนเป็น '../rpTime.js'
 
 const profileSelectedItem = new Map();
 
-// ฟังก์ชันคำนวณเวลาปัจจุบันของโลกโรลเพลย์
+// ฟังก์ชันคำนวณเวลาปัจจุบันของโลกโรลเพลย์ (ดึงค่าเดียวกับระบบหวยและเงินเดือน)
 export function formatRoleplayClock(config) {
   if (!config || !config.rpBaseTimestamp) {
     return '⏳ ยังไม่ได้ตั้งค่านาฬิกาโรล';
   }
-  const realElapsed = Date.now() - (config.rpRealUpdatedAt || Date.now());
+  const rp = getRoleplayDateTime(config);
   const speed = typeof config.rpTimeSpeed === 'number' ? config.rpTimeSpeed : 1;
-  const currentRpMs = config.rpBaseTimestamp + realElapsed * speed;
-
-  const d = new Date(currentRpMs);
-  const pad = (n) => String(n).padStart(2, '0');
-  const timeStr = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-  const dateStr = `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
   const speedText = speed === 0 ? '⏸️ หยุดเวลา' : `⚡ ความเร็ว ${speed}x`;
 
-  return `🕰️ **${config.rpEraLabel || dateStr}** | เวลา **\`${timeStr}\`** น. *(${speedText})*`;
+  return `🕰️ **${rp.displayDate}** | เวลา **\`${rp.displayTime}\`** *(${speedText})*`;
 }
 
 export async function buildProfilePanel(interaction) {
