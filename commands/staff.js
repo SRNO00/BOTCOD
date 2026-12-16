@@ -577,6 +577,19 @@ export async function handleStaffInteraction(interaction) {
     });
   }
 
+  // เลือกห้องแจ้งเตือนสตาฟเมื่อมีคนชนะพนัน
+  if (interaction.isChannelSelectMenu() && interaction.customId === 'staff_gamble_alert_channel_select') {
+    const channelId = interaction.values[0];
+    await GuildConfig.findOneAndUpdate(
+      { guildId },
+      { $set: { 'gambleSettings.winAlertChannelId': channelId } }
+    );
+    return interaction.update({
+      content: `✅ ตั้งค่าห้องแจ้งเตือนสตาฟเมื่อมีคนชนะพนันเป็น <#${channelId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+  }
+
   // เลือกห้องส่งประกาศผลรางวัลหวยให้ทุกคนเห็น
   if (interaction.isChannelSelectMenu() && interaction.customId === 'staff_lottery_channel_select') {
     const channelId = interaction.values[0];
@@ -1123,6 +1136,7 @@ export async function handleStaffInteraction(interaction) {
       const taxEnabled = taxCfg.taxEnabled !== false;
       const payrollDay = taxCfg.payrollDay || 25;
       const luxuryRate = taxCfg.luxuryTaxRate ?? 10;
+      const gambleRate = config?.gambleSettings?.gambleTaxRate ?? 5;
       const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
       const brackets = getPersonalBrackets(taxCfg);
       const treasury = taxCfg.treasuryBalance || 0;
@@ -1176,7 +1190,7 @@ export async function handleStaffInteraction(interaction) {
           `• **วันจ่ายเงินเดือนประจำเดือน:** ทุกวันที่ **\`${payrollDay}\`** ของเดือนในโรล\n` +
           `• **ภาษีเงินได้บุคคลธรรมดา:** ${bracketLines}\n` +
           `• **ภาษีธุรกิจ (วันที่ 30 ในโรล):** ขนาดเล็ก \`${biz.small}%\` | ขนาดกลาง \`${biz.medium}%\` | ขนาดใหญ่ \`${biz.large}%\`\n` +
-          `• **ภาษีสินค้าฟุ่มเฟือย (ตอนซื้อ):** \`${luxuryRate}%\`\n` +
+          `• **ภาษีสินค้าฟุ่มเฟือย (ตอนซื้อ):** \`${luxuryRate}%\` | **ภาษีพนัน (จากกำไร):** \`${gambleRate}%\`\n` +
           `• **ห้องส่งใบแจ้งหักภาษี:** ${logChannelText}`,
         components: [row1, row2],
         flags: [MessageFlags.Ephemeral],
@@ -1647,7 +1661,47 @@ export async function handleStaffInteraction(interaction) {
       });
     }
 
+    // ปุ่มเปิด Modal ตั้ง % ภาษีพนัน
+    if (interaction.customId === 'staff_gamble_edit_tax') {
+      const gambleTaxRate = config?.gambleSettings?.gambleTaxRate ?? 5;
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:gamble_tax:set')
+        .setTitle('💸 ตั้งค่าอัตราภาษีพนัน')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('gamble_tax_rate')
+              .setLabel('อัตราภาษีพนัน % (หักจากกำไร, 0 - 100)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(gambleTaxRate))
+              .setRequired(true)
+          )
+        );
+      return interaction.showModal(modal);
+    }
+
+    // ปุ่มเลือกห้องแจ้งเตือนชนะพนัน
+    if (interaction.customId === 'staff_gamble_set_alert_channel') {
+      const select = new ChannelSelectMenuBuilder()
+        .setCustomId('staff_gamble_alert_channel_select')
+        .setPlaceholder('เลือกห้องแชทสำหรับแจ้งเตือนสตาฟเมื่อมีคนชนะพนัน...')
+        .setChannelTypes(ChannelType.GuildText)
+        .setMinValues(1)
+        .setMaxValues(1);
+
+      return interaction.reply({
+        content: '📢 เลือกห้องแชทสำหรับแจ้งเตือนสตาฟเมื่อมีผู้เล่นชนะพนัน:',
+        components: [new ActionRowBuilder().addComponents(select)],
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
     if (interaction.customId === 'staff_gamble_menu') {
+      const gambleTaxRate = config?.gambleSettings?.gambleTaxRate ?? 5;
+      const alertChannelText = config?.gambleSettings?.winAlertChannelId
+        ? `<#${config.gambleSettings.winAlertChannelId}>`
+        : '*ยังไม่ได้กำหนด*';
+
       const lines = Object.entries(GAME_META).map(([key, info]) => {
         const g = getGameConfig(config, key);
         return `${info.icon} **${info.name}** — ขั้นต่ำ: \`${g.minBet}\` | โอกาสชนะ: \`${g.winRate}%\` | ตัวคูณ: \`${g.payoutMultiplier}x\``;
@@ -1664,9 +1718,24 @@ export async function handleStaffInteraction(interaction) {
           }))
         );
 
+      const btnRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_gamble_edit_tax')
+          .setLabel(`💸 ตั้งภาษีพนัน (${gambleTaxRate}%)`)
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('staff_gamble_set_alert_channel')
+          .setLabel('📢 เลือกห้องแจ้งเตือนชนะพนัน')
+          .setStyle(ButtonStyle.Success)
+      );
+
       return interaction.reply({
-        content: `🎲 **ตั้งค่าอัตราจ่ายและเงินขั้นต่ำเกมพนันทั้งหมด**\n${lines.join('\n')}`,
-        components: [new ActionRowBuilder().addComponents(select)],
+        content:
+          `🎲 **ตั้งค่าอัตราจ่าย เงินขั้นต่ำ ภาษีพนัน และแจ้งเตือนชนะพนัน**\n` +
+          `• **อัตราภาษีพนัน (หักจากกำไรเมื่อชนะ):** \`${gambleTaxRate}%\`\n` +
+          `• **ห้องแจ้งเตือนสตาฟเมื่อมีคนชนะพนัน:** ${alertChannelText}\n\n` +
+          `${lines.join('\n')}`,
+        components: [new ActionRowBuilder().addComponents(select), btnRow],
         flags: [MessageFlags.Ephemeral],
       });
     }
@@ -2105,6 +2174,18 @@ export async function handleStaffInteraction(interaction) {
   // รับค่าจาก Modal
   if (interaction.isModalSubmit() && interaction.customId.startsWith('staff_modal:')) {
     const [, category, mode, param1, param2] = interaction.customId.split(':');
+
+    if (category === 'gamble_tax') {
+      const rate = Math.min(100, Math.max(0, parseFloat(interaction.fields.getTextInputValue('gamble_tax_rate')) || 0));
+      await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $set: { 'gambleSettings.gambleTaxRate': rate } }
+      );
+      return interaction.reply({
+        content: `✅ ตั้งค่า **ภาษีพนัน** เป็น **\`${rate}%\`** (หักจากกำไรเมื่อชนะพนัน) เรียบร้อยแล้ว!`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
 
     if (category === 'daily_cfg') {
       const minigameReward = Math.max(0, parseInt(interaction.fields.getTextInputValue('minigame_reward'), 10) || 0);

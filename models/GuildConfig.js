@@ -13,25 +13,42 @@ const guildConfigSchema = new mongoose.Schema(
     rpRealUpdatedAt: { type: Number, default: () => Date.now() },
     rpTimeSpeed: { type: Number, default: 1 },
     gambleSettings: {
-      dice: {
+      gambleTaxRate: { type: Number, default: 5 },
+      winAlertChannelId: { type: String, default: null },
+      blackjack: {
         minBet: { type: Number, default: 10 },
         winRate: { type: Number, default: 48 },
         payoutMultiplier: { type: Number, default: 2 },
       },
-      coin: {
+      slot: {
         minBet: { type: Number, default: 10 },
-        winRate: { type: Number, default: 50 },
-        payoutMultiplier: { type: Number, default: 2 },
-      },
-      slots: {
-        minBet: { type: Number, default: 20 },
         winRate: { type: Number, default: 35 },
         payoutMultiplier: { type: Number, default: 3 },
       },
+      russian: {
+        minBet: { type: Number, default: 20 },
+        winRate: { type: Number, default: 17 },
+        payoutMultiplier: { type: Number, default: 3 },
+      },
+      hilow: {
+        minBet: { type: Number, default: 10 },
+        winRate: { type: Number, default: 50 },
+        payoutMultiplier: { type: Number, default: 1.9 },
+      },
       roulette: {
-        minBet: { type: Number, default: 50 },
+        minBet: { type: Number, default: 10 },
+        winRate: { type: Number, default: 47 },
+        payoutMultiplier: { type: Number, default: 2 },
+      },
+      race: {
+        minBet: { type: Number, default: 10 },
         winRate: { type: Number, default: 25 },
-        payoutMultiplier: { type: Number, default: 4 },
+        payoutMultiplier: { type: Number, default: 3.5 },
+      },
+      shots: {
+        minBet: { type: Number, default: 50 },
+        winRate: { type: Number, default: 40 },
+        payoutMultiplier: { type: Number, default: 2 },
       },
     },
     lotterySettings: {

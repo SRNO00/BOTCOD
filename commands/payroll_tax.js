@@ -50,28 +50,31 @@ export function buildTaxNoticeContainer(receipt, charName, userId, currencyIcon,
     personal: 'ใบแจ้งรายการหักภาษีเงินได้ประจำเดือน',
     business: 'ใบแจ้งรายการหักภาษีธุรกิจประจำเดือน (วันที่ 30)',
     luxury: 'ใบแจ้งรายการหักภาษีสินค้าฟุ่มเฟือย',
+    gamble: 'ใบแจ้งรายการหักภาษีเงินได้จากการพนัน',
   };
 
   const grossLabelMap = {
     personal: 'เงินเดือน / รายได้',
     business: 'กำไรสุทธิประจำเดือน',
     luxury: `ราคาสินค้า (${receipt.itemOrOrgName || 'สินค้าฟุ่มเฟือย'})`,
+    gamble: `เงินรางวัลพนัน (${receipt.itemOrOrgName || 'คาสิโน'})`,
   };
 
   const taxLabelMap = {
     personal: 'ภาษีเงินได้',
     business: 'ภาษีธุรกิจ',
     luxury: 'ภาษีสินค้าฟุ่มเฟือย',
+    gamble: 'ภาษีพนัน',
   };
 
   const content =
     `### 🏛️ Government Tax System — ✅ ชำระแล้ว\n` +
-    `**${titleMap[receipt.taxType]}**\n` +
+    `**${titleMap[receipt.taxType] || 'ใบแจ้งรายการหักภาษี'}**\n` +
     `• **ผู้เสียภาษี:** **${charName}** (<@${userId}>)\n` +
     `• **รอบภาษี (ตามเวลาโรล):** ${receipt.cycleLabel}\n\n` +
     `📋 **รายละเอียดรายการ**\n` +
-    `• **${grossLabelMap[receipt.taxType]}:** ${currencyIcon} \`${receipt.grossAmount.toLocaleString()}\` ${currencyName}\n` +
-    `• **${taxLabelMap[receipt.taxType]}:** ${currencyIcon} \`-${receipt.taxAmount.toLocaleString()}\` ${currencyName}\n` +
+    `• **${grossLabelMap[receipt.taxType] || 'ยอดเงินตั้งต้น'}:** ${currencyIcon} \`${receipt.grossAmount.toLocaleString()}\` ${currencyName}\n` +
+    `• **${taxLabelMap[receipt.taxType] || 'ภาษีที่หัก'}:** ${currencyIcon} \`-${receipt.taxAmount.toLocaleString()}\` ${currencyName}\n` +
     `• **เงินสุทธิ:** ${currencyIcon} **\`${receipt.netAmount.toLocaleString()}\`** ${currencyName}\n\n` +
     `• **สถานะการชำระ:** สำเร็จ\n` +
     `• **Transaction ID:** \`${receipt.transactionId}\`\n` +
@@ -177,6 +180,48 @@ export async function processLuxuryPurchaseTax(client, guildId, character, userI
     taxAmount,
     netAmount: baseTotalPrice + taxAmount,
     itemOrOrgName: itemName,
+  });
+
+  await transferCollectedTaxToRole(client, guildId, config, taxAmount);
+  await dispatchTaxNotice(client, guildId, config, receipt, character.name, userId);
+  return { taxAmount, receipt };
+}
+
+// คำนวณและออกใบเสร็จภาษีพนันเมื่อชนะเดิมพัน (คิด % จากกำไรสุทธิ ยกเว้นสตาฟ + โอนเข้ายศรับภาษี)
+export async function processGambleWinTax(client, guildId, character, userId, gameName, betAmount, grossWinAmount) {
+  const config = await GuildConfig.findOne({ guildId });
+  const taxSettings = config?.taxAndPayrollSettings;
+  if (taxSettings?.taxEnabled === false) return { taxAmount: 0, receipt: null };
+
+  // ไม่เก็บภาษีจากคนที่มียศสตาฟ
+  if (await hasStaffRole(client, guildId, config, userId)) {
+    return { taxAmount: 0, receipt: null };
+  }
+
+  const payroll = await CharacterPayroll.findOne({ guildId, characterId: character._id });
+  if (payroll?.taxExempt) return { taxAmount: 0, receipt: null };
+
+  const profit = Math.max(0, grossWinAmount - betAmount);
+  if (profit <= 0) return { taxAmount: 0, receipt: null };
+
+  const rate = config?.gambleSettings?.gambleTaxRate ?? 5;
+  const taxAmount = Math.floor((profit * rate) / 100);
+  if (taxAmount <= 0) return { taxAmount: 0, receipt: null };
+
+  const rp = getRoleplayDateTime(config);
+  const transactionId = await generateTaxTransactionId(guildId, rp.year, rp.month);
+
+  const receipt = await TaxReceipt.create({
+    guildId,
+    characterId: character._id,
+    userId,
+    transactionId,
+    taxType: 'gamble',
+    cycleLabel: `เดือน ${rp.month} ปีที่ ${rp.year}`,
+    grossAmount: grossWinAmount,
+    taxAmount,
+    netAmount: grossWinAmount - taxAmount,
+    itemOrOrgName: gameName,
   });
 
   await transferCollectedTaxToRole(client, guildId, config, taxAmount);
@@ -418,6 +463,7 @@ export async function handlePayrollInteraction(interaction) {
     const taxCfg = config?.taxAndPayrollSettings || {};
     const brackets = taxCfg.personalTaxBrackets || [];
     const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
+    const gambleTaxRate = config?.gambleSettings?.gambleTaxRate ?? 5;
 
     const bracketLines = brackets
       .map((b) => `• รายได้ \`${b.min.toLocaleString()}\` – \`${b.max ? b.max.toLocaleString() : 'ขึ้นไป'}\` : **\`${b.rate}%\`**`)
@@ -430,7 +476,9 @@ export async function handlePayrollInteraction(interaction) {
         `**2. ภาษีธุรกิจ (หักทุกวันที่ 30 ในโรล จากกำไรสุทธิ)**\n` +
         `• ขนาดเล็ก: **\`${biz.small}%\`** | ขนาดกลาง: **\`${biz.medium}%\`** | ขนาดใหญ่: **\`${biz.large}%\`**\n\n` +
         `**3. ภาษีสินค้าฟุ่มเฟือย (หักตอนซื้อสินค้าฟุ่มเฟือยในร้านค้า)**\n` +
-        `• อัตราภาษีสินค้าฟุ่มเฟือย: **\`${taxCfg.luxuryTaxRate ?? 10}%\`**`,
+        `• อัตราภาษีสินค้าฟุ่มเฟือย: **\`${taxCfg.luxuryTaxRate ?? 10}%\`**\n\n` +
+        `**4. ภาษีพนัน (หักจากกำไรสุทธิเมื่อชนะพนัน)**\n` +
+        `• อัตราภาษีพนัน: **\`${gambleTaxRate}%\`**`,
       flags: [MessageFlags.Ephemeral],
     });
   }

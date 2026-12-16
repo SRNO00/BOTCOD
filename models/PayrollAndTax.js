@@ -30,9 +30,9 @@ const taxReceiptSchema = new mongoose.Schema({
   characterId: { type: mongoose.Schema.Types.ObjectId, ref: 'Character', required: true },
   userId: { type: String, required: true },
   transactionId: { type: String, required: true }, // เช่น TAX-202612-001
-  taxType: { type: String, enum: ['personal', 'business', 'luxury'], required: true },
+  taxType: { type: String, enum: ['personal', 'business', 'luxury', 'gamble'], required: true },
   cycleLabel: { type: String, required: true }, // เช่น "December 2026"
-  grossAmount: { type: Number, required: true }, // รายได้ / กำไร / ราคาสินค้า
+  grossAmount: { type: Number, required: true }, // รายได้ / กำไร / ราคาสินค้า / รางวัลพนัน
   taxAmount: { type: Number, required: true }, // ยอดภาษีที่หัก
   netAmount: { type: Number, required: true }, // ยอดสุทธิหลังหักภาษี
   itemOrOrgName: { type: String, default: '' },
