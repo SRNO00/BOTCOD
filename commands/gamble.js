@@ -22,7 +22,7 @@ import { processGambleWinTax } from './payroll_tax.js';
 export const GAME_META = {
   blackjack: { name: 'Blackjack (ไพ่ 21)', icon: '🃏', desc: 'จั่วไพ่สู้แต้มกับเจ้ามือ ห้ามเกิน 21 แต้ม' },
   slot: { name: 'Slot Machine (สล็อต)', icon: '🎰', desc: 'หมุนวงล้อ 3 ช่อง ลุ้นสัญลักษณ์เรียงรับรางวัล' },
-  russian: { name: 'Russian Roulette (รัสเซียนรูเล็ต)', icon: '🔫', desc: 'ลูกโม่ 6 นัด (กระสุน 1 นัด) บังคับเหนี่ยวไกให้ครบ 5 นัดเพื่อรับรางวัล' },
+  russian: { name: 'Russian Roulette (รัสเซียนรูเล็ต)', icon: '🔫', desc: 'ลูกโม่ 6 นัด (กระสุน 1 นัด) ผลัดกันลั่นไกแข่งกับบอท ใครโดนกระสุนก่อนแพ้' },
   hilow: { name: 'Lower or Higher (สูงหรือต่ำ)', icon: '🔼', desc: 'ทายไพ่ใบถัดไปว่าจะสูงกว่าหรือต่ำกว่าใบแรก' },
   roulette: { name: 'Roulette (รูเล็ต)', icon: '🎡', desc: 'สุ่มเลข 0-36 จริง (แทงสีแดง สีดำ หรือเลข 0)' },
   race: { name: 'Race (แข่งม้า)', icon: '🏇', desc: 'เลือกม้าแข่งหมายเลข 1-4 ลุ้นเข้าเส้นชัย' },
@@ -51,7 +51,7 @@ export function getGameConfig(config, gameKey) {
   const defaults = {
     blackjack: { minBet: 10, winRate: 48, payoutMultiplier: 2 },
     slot: { minBet: 10, winRate: 35, payoutMultiplier: 3 },
-    russian: { minBet: 20, winRate: 17, payoutMultiplier: 3 },
+    russian: { minBet: 20, winRate: 50, payoutMultiplier: 2 },
     hilow: { minBet: 10, winRate: 50, payoutMultiplier: 1.9 },
     roulette: { minBet: 10, winRate: 47, payoutMultiplier: 2 },
     race: { minBet: 10, winRate: 25, payoutMultiplier: 3.5 },
@@ -300,9 +300,9 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
     } else if (round.type === 'russian') {
       const targetPrize = Math.floor(round.bet * gCfg.payoutMultiplier);
       bodyText +=
-        `\n\n🔫 **ลูกโม่ 6 นัด (บรรจุกระสุน 1 นัด) — ยิงไปแล้ว \`${round.shots}/5\` นัด**\n` +
-        `⚠️ *บังคับเหนี่ยวไกให้ครบทั้ง 5 นัดเท่านั้น (ไม่สามารถหยุดกลางคันได้)*\n` +
-        `🏆 รางวัลเมื่อรอดครบ 5 นัด: ${currencyIcon} **\`${targetPrize.toLocaleString()}\`** ${currencyName} *(${gCfg.payoutMultiplier}x)*`;
+        `\n\n🔫 **ดวลกับบอท — ลูกโม่ 6 นัด (กระสุนจริง 1 นัด) | ลั่นไกไปแล้ว \`${round.shots}/6\` ช่อง**\n` +
+        `⚔️ **กติกา:** สลับกันลั่นไกคนละ 1 นัด ใครโดนกระสุนก่อนแพ้ทันที!\n` +
+        `🏆 รางวัลเมื่อบอทโดนกระสุน: ${currencyIcon} **\`${targetPrize.toLocaleString()}\`** ${currencyName} *(${gCfg.payoutMultiplier}x)*`;
     } else if (round.type === 'hilow') {
       bodyText += `\n\n🎴 **ไพ่ใบแรกที่เปิด:** \`${round.firstCard.text}\` *(แต้ม: ${round.firstCard.num})* — ทายว่าใบถัดไปจะสูงกว่าหรือต่ำกว่า?`;
     }
@@ -399,7 +399,7 @@ export async function buildGamblePanel(interaction, resultBanner = '') {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('gamble_rr_shoot')
-          .setLabel(`🔫 เหนี่ยวไกนัดที่ ${round.shots + 1}/5 (ห้ามหยุดกลางเกม)`)
+          .setLabel(`🔫 ลั่นไกตาของคุณ (ช่องที่ ${round.shots + 1}/6)`)
           .setStyle(ButtonStyle.Danger)
       )
     );
@@ -858,7 +858,7 @@ export async function handleGambleInteraction(interaction) {
         session.activeRound = { type: 'russian', bet, shots: 0, bulletPos };
         const container = await buildGamblePanel(
           interaction,
-          '🔫 ระบบบรรจุกระสุน 1 นัดลงในลูกโม่ 6 ช่องแล้ว... **บังคับเหนี่ยวไกให้ครบทั้ง 5 นัดเพื่อรับรางวัล!**'
+          '🔫 **เริ่มดวล Russian Roulette กับบอท!** บรรจุกระสุน 1 นัดในลูกโม่ 6 ช่องแล้ว... **คุณเป็นฝ่ายลั่นไกก่อน!**'
         );
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
@@ -923,23 +923,29 @@ export async function handleGambleInteraction(interaction) {
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
 
-    // เกม Russian Roulette เล่นกับระบบ บังคับยิงจนครบ 5 นัดเท่านั้น
+    // เกม Russian Roulette ดวลสลับกันลั่นไกแข่งกับบอท
     if (interaction.customId === 'gamble_rr_shoot' && session.activeRound?.type === 'russian') {
       const round = session.activeRound;
-      const currentChamber = round.shots;
+
+      // 1. ตาของผู้เล่นลั่นไก
+      const playerChamber = round.shots;
       round.shots += 1;
 
-      if (currentChamber === round.bulletPos) {
+      if (playerChamber === round.bulletPos) {
         session.activeRound = null;
         session.betAmount = gCfg.minBet;
         const container = await buildGamblePanel(
           interaction,
-          `💥 **ปัง!! กระสุนลั่นในนัดที่ ${round.shots}/5!**\n💀 คุณแพ้เกม เสียเดิมพัน \`${round.bet.toLocaleString()}\` ${currencyName}`
+          `💥 **ปัง!! กระสุนลั่นใส่คุณในช่องที่ ${round.shots}/6!**\n💀 บอทเป็นฝ่ายรอดชีวิต — คุณแพ้เดิมพัน \`${round.bet.toLocaleString()}\` ${currencyName}`
         );
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
-      if (round.shots >= 5) {
+      // 2. ผู้เล่นรอด -> บอทลั่นไกต่อทันทีในช่องถัดไป
+      const botChamber = round.shots;
+      round.shots += 1;
+
+      if (botChamber === round.bulletPos) {
         const grossWin = Math.floor(round.bet * gCfg.payoutMultiplier);
         const { taxAmount, netWin } = await payoutWinWithTaxAndNotify('russian', round.bet, grossWin);
         const taxTag = taxAmount > 0 ? ` *(หักภาษีพนัน \`-${taxAmount.toLocaleString()}\` ${currencyName})*` : '';
@@ -948,14 +954,18 @@ export async function handleGambleInteraction(interaction) {
         session.betAmount = gCfg.minBet;
         const container = await buildGamblePanel(
           interaction,
-          `🏆 **รอดครบทั้ง 5 นัด!** รับรางวัลสุทธิ ${currencyIcon} **\`${netWin.toLocaleString()}\`** ${currencyName}${taxTag} *(${gCfg.payoutMultiplier}x)*!`
+          `😮‍💨 **ตาคุณ (ช่อง ${playerChamber + 1}/6):** *แชะ!* ว่างเปล่า\n` +
+            `💥 **ตาบอท (ช่อง ${botChamber + 1}/6):** **ปัง!! บอทโดนกระสุนเต็มๆ!**\n` +
+            `🏆 **คุณชนะการดวล!** รับเงินรางวัลสุทธิ ${currencyIcon} **\`${netWin.toLocaleString()}\`** ${currencyName}${taxTag} *(${gCfg.payoutMultiplier}x)*!`
         );
         return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
       }
 
+      // 3. รอดทั้งคู่ -> วนกลับมาตาผู้เล่น
       const container = await buildGamblePanel(
         interaction,
-        `😮‍💨 *แชะ!* นัดที่ **${round.shots}/5** ว่างเปล่า! คุณรอดชีวิต — กดเหนี่ยวไกนัดต่อไป!`
+        `😮‍💨 **ตาคุณ (ช่อง ${playerChamber + 1}/6):** *แชะ!* ว่างเปล่า — คุณรอด!\n` +
+          `🤖 **ตาบอท (ช่อง ${botChamber + 1}/6):** *แชะ!* ว่างเปล่า — บอทรอดเช่นกัน! **ถึงตาคุณลั่นไกต่อ!**`
       );
       return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
     }
