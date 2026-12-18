@@ -288,7 +288,7 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
         let taxAmount = 0;
 
         // ไม่เก็บภาษีจากคนที่มียศสตาฟ
-        if (taxEnabled && !userIsStaff && !payroll.taxExempt && payroll.accountType !== 'business') {
+        if (taxEnabled && !userIsStaff && !payroll.taxExempt) {
           taxAmount = calculateProgressivePersonalTax(grossSalary, getPersonalBrackets(taxCfg));
         }
 
