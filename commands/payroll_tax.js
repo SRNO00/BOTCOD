@@ -9,6 +9,7 @@ import {
   ButtonStyle,
   MessageFlags,
 } from 'discord.js';
+import crypto from 'node:crypto';
 import GuildConfig from '../models/GuildConfig.js';
 import Character from '../models/Character.js';
 import CharacterWallet from '../models/CharacterWallet.js';
@@ -54,7 +55,8 @@ async function generateTaxTransactionId(guildId, year, month) {
     guildId,
     transactionId: { $regex: `^${prefix}` },
   });
-  return `${prefix}-${String(count + 1).padStart(3, '0')}`;
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `${prefix}-${String(count + 1).padStart(3, '0')}-${suffix}`;
 }
 
 export function buildTaxNoticeContainer(receipt, charName, userId, currencyIcon, currencyName) {
@@ -203,24 +205,31 @@ export async function processLuxuryPurchaseTax(client, guildId, character, userI
 }
 
 // คำนวณและออกใบเสร็จภาษีพนันเมื่อชนะเดิมพัน (คิด % จากกำไรสุทธิ ยกเว้นสตาฟ + โอนเข้ายศรับภาษี)
-export async function processGambleWinTax(client, guildId, character, userId, gameName, betAmount, grossWinAmount) {
-  const config = await GuildConfig.findOne({ guildId });
+export async function processGambleWinTax(client, guildId, character, userId, gameName, betAmount, grossWinAmount, precomputed = {}) {
+  const config = precomputed.config || (await GuildConfig.findOne({ guildId }));
   const taxSettings = config?.taxAndPayrollSettings;
   if (taxSettings?.taxEnabled === false) return { taxAmount: 0, receipt: null };
 
   // ไม่เก็บภาษีจากคนที่มียศสตาฟ
-  if (await hasStaffRole(client, guildId, config, userId)) {
+  const isStaff = typeof precomputed.isStaff === 'boolean'
+    ? precomputed.isStaff
+    : await hasStaffRole(client, guildId, config, userId);
+  if (isStaff) {
     return { taxAmount: 0, receipt: null };
   }
 
-  const payroll = await CharacterPayroll.findOne({ guildId, characterId: character._id });
-  if (payroll?.taxExempt) return { taxAmount: 0, receipt: null };
+  const taxExempt = typeof precomputed.taxExempt === 'boolean'
+    ? precomputed.taxExempt
+    : Boolean((await CharacterPayroll.findOne({ guildId, characterId: character._id }))?.taxExempt);
+  if (taxExempt) return { taxAmount: 0, receipt: null };
 
   const profit = Math.max(0, grossWinAmount - betAmount);
   if (profit <= 0) return { taxAmount: 0, receipt: null };
 
   const rate = config?.gambleSettings?.gambleTaxRate ?? 5;
-  const taxAmount = Math.floor((profit * rate) / 100);
+  const taxAmount = typeof precomputed.taxAmount === 'number'
+    ? precomputed.taxAmount
+    : Math.floor((profit * rate) / 100);
   if (taxAmount <= 0) return { taxAmount: 0, receipt: null };
 
   const rp = getRoleplayDateTime(config);
