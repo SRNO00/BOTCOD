@@ -30,23 +30,11 @@ import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 import { GAME_META, getGameConfig } from './gamble.js';
 import { getOrCreateCurrentDraw, announceLotteryResult } from './lottery.js';
 import { PET_SPECIES, getPetPrice } from './pet.js';
-import { runAutomatedPayrollAndTax } from './payroll_tax.js';
+import { runAutomatedPayrollAndTax, getPersonalBrackets } from './payroll_tax.js';
 
 const ITEMS_PER_PAGE = 10;
 const VIEW_PER_PAGE = 10;
 const staffState = new Map();
-
-const DEFAULT_PERSONAL_BRACKETS = [
-  { min: 0, max: 1000, rate: 0 },
-  { min: 1001, max: 5000, rate: 5 },
-  { min: 5001, max: 15000, rate: 10 },
-  { min: 15001, max: null, rate: 15 },
-];
-
-function getPersonalBrackets(taxCfg) {
-  const b = taxCfg?.personalTaxBrackets;
-  return Array.isArray(b) && b.length > 0 ? b : DEFAULT_PERSONAL_BRACKETS;
-}
 
 function getState(userId) {
   if (!staffState.has(userId)) staffState.set(userId, { page: 0 });

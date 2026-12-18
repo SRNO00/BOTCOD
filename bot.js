@@ -74,6 +74,8 @@ mongoose
   .then(() => console.log('Connected to MongoDB!'))
   .catch((err) => console.error('MongoDB connection error:', err));
 
+let isPayrollRunning = false;
+
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}!`);
 
@@ -88,14 +90,24 @@ client.once(Events.ClientReady, async (readyClient) => {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
 
-  // รันตรวจสอบจ่ายเงินเดือนอัตโนมัติและหักภาษีธุรกิจวันที่ 30 ทันทีที่บอทออนไลน์ และเช็กซ้ำทุกๆ 1 ชั่วโมง
-  runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax auto-run error:', err));
-  setInterval(() => {
-    runAutomatedPayrollAndTax(readyClient).catch((err) => console.error('Payroll/Tax interval error:', err));
-  }, 60 * 60 * 1000);
-  setInterval(() => {
-    runAutomatedPayrollAndTax(client);
-    runAutomatedLotteryDraws(client);
+  // รวมเหลือ setInterval ตัวเดียว พร้อมตัวล็อกกันรันซ้อนและดัก Error
+  setInterval(async () => {
+    if (mongoose.connection.readyState !== 1) return; // รอให้ต่อ MongoDB เสร็จก่อน
+
+    if (!isPayrollRunning) {
+      isPayrollRunning = true;
+      try {
+        await runAutomatedPayrollAndTax(readyClient);
+      } catch (err) {
+        console.error('Payroll/Tax auto-run error:', err);
+      } finally {
+        isPayrollRunning = false;
+      }
+    }
+
+    runAutomatedLotteryDraws(readyClient).catch((err) =>
+      console.error('Lottery auto-draw error:', err)
+    );
   }, 60 * 1000);
 });
 

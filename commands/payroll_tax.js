@@ -16,6 +16,18 @@ import { CharacterPayroll, TaxReceipt } from '../models/PayrollAndTax.js';
 import { getActiveCharacter } from './char.js';
 import { getRoleplayDateTime } from '../utils/rpTime.js';
 
+export const DEFAULT_PERSONAL_BRACKETS = [
+  { min: 0, max: 1000, rate: 0 },
+  { min: 1001, max: 5000, rate: 5 },
+  { min: 5001, max: 15000, rate: 10 },
+  { min: 15001, max: null, rate: 15 },
+];
+
+export function getPersonalBrackets(taxCfg) {
+  const b = taxCfg?.personalTaxBrackets;
+  return Array.isArray(b) && b.length > 0 ? b : DEFAULT_PERSONAL_BRACKETS;
+}
+
 function pad2(n) {
   return String(n).padStart(2, '0');
 }
@@ -274,7 +286,7 @@ export async function runAutomatedPayrollAndTax(client, targetGuildId = null, fo
 
         // ไม่เก็บภาษีจากคนที่มียศสตาฟ
         if (taxEnabled && !userIsStaff && !payroll.taxExempt && payroll.accountType !== 'business') {
-          taxAmount = calculateProgressivePersonalTax(grossSalary, taxCfg.personalTaxBrackets || []);
+          taxAmount = calculateProgressivePersonalTax(grossSalary, getPersonalBrackets(taxCfg));
         }
 
         const netSalary = Math.max(0, grossSalary - taxAmount);
@@ -461,7 +473,7 @@ export async function handlePayrollInteraction(interaction) {
   if (interaction.customId === 'payroll_btn_rates') {
     const config = await GuildConfig.findOne({ guildId: interaction.guild.id });
     const taxCfg = config?.taxAndPayrollSettings || {};
-    const brackets = taxCfg.personalTaxBrackets || [];
+    const brackets = getPersonalBrackets(taxCfg);
     const biz = taxCfg.businessTaxRates || { small: 3, medium: 5, large: 8 };
     const gambleTaxRate = config?.gambleSettings?.gambleTaxRate ?? 5;
 
