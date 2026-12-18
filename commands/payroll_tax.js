@@ -112,8 +112,11 @@ async function transferCollectedTaxToRole(client, guildId, config, taxAmount) {
   const guild = await client.guilds.fetch(guildId).catch(() => null);
   if (!guild) return;
 
-  await guild.members.fetch().catch(() => null);
-  const role = guild.roles.cache.get(collectorRoleId);
+  let role = guild.roles.cache.get(collectorRoleId);
+  if (!role || role.members.size === 0) {
+    await guild.members.fetch().catch(() => null);
+    role = guild.roles.cache.get(collectorRoleId);
+  }
   if (!role || role.members.size === 0) return;
 
   // แบ่งโอนเงินภาษีเข้ากระเป๋าตัวละครหลักของผู้ถือยศรับเงินภาษี (หากมีหลายคนหารเท่ากัน)
