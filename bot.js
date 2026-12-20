@@ -14,6 +14,13 @@ import {
 import mongoose from 'mongoose';
 import { Player } from 'discord-player';
 import { DefaultExtractors } from '@discord-player/extractor';
+import ffmpegStatic from 'ffmpeg-static';
+import { generateDependencyReport } from '@discordjs/voice';
+
+// บังคับให้ discord-player ใช้ ffmpeg จาก ffmpeg-static
+if (ffmpegStatic) {
+  process.env.FFMPEG_PATH = ffmpegStatic;
+}
 
 import setupCommand, { handleSetupInteraction } from './commands/setup.js';
 import charCommand, { handleCharInteraction, getActiveCharacter } from './commands/char.js';
@@ -47,6 +54,17 @@ const client = new Client({
 
 // ตั้งค่าตัวเล่นเพลง
 export const player = new Player(client);
+
+console.log('--- VOICE REPORT ---\n' + generateDependencyReport());
+console.log('FFMPEG_PATH:', process.env.FFMPEG_PATH || 'NOT FOUND');
+
+player.events.on('debug', (queue, message) => {
+  console.log(`[Music Debug] ${message}`);
+});
+
+player.events.on('connection', (queue) => {
+  console.log('[Music] เชื่อมต่อห้องเสียงแล้ว');
+});
 
 player.events.on('playerStart', (queue, track) => {
   queue.metadata?.channel
