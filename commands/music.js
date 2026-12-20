@@ -1,5 +1,5 @@
 import { SlashCommandBuilder, MessageFlags } from 'discord.js';
-import { useMainPlayer, useQueue } from 'discord-player';
+import { useMainPlayer, useQueue, QueryType } from 'discord-player';
 
 export default {
   data: new SlashCommandBuilder()
@@ -12,7 +12,7 @@ export default {
         .addStringOption((opt) =>
           opt
             .setName('query')
-            .setDescription('ชื่อเพลง หรือลิงก์ (SoundCloud / Spotify / ไฟล์เสียง)')
+            .setDescription('ชื่อเพลง หรือลิงก์ (SoundCloud / ไฟล์เสียง)')
             .setRequired(true)
         )
     )
@@ -42,11 +42,26 @@ export default {
         });
       }
 
-      const query = interaction.options.getString('query', true);
+      let query = interaction.options.getString('query', true);
       await interaction.deferReply();
+
+      // แปลงลิงก์ย่อ on.soundcloud.com จากแอปมือถือให้เป็นลิงก์เต็มอัตโนมัติ
+      if (/^https?:\/\/on\.soundcloud\.com\//i.test(query)) {
+        try {
+          const res = await fetch(query, { redirect: 'follow' });
+          if (res.url) {
+            query = res.url.split('?')[0];
+          }
+        } catch (e) {
+          console.error('Expand SoundCloud URL failed:', e);
+        }
+      }
+
+      const isUrl = /^https?:\/\//i.test(query);
 
       try {
         const { track } = await player.play(voiceChannel, query, {
+          searchEngine: isUrl ? QueryType.AUTO : QueryType.SOUNDCLOUD_SEARCH,
           nodeOptions: {
             metadata: { channel: interaction.channel },
             volume: 60,
@@ -54,6 +69,7 @@ export default {
             leaveOnEmptyCooldown: 60_000,
             leaveOnEnd: true,
             leaveOnEndCooldown: 60_000,
+            skipFFmpeg: false,
           },
         });
 
@@ -63,7 +79,7 @@ export default {
       } catch (err) {
         console.error('Music play error:', err);
         return interaction.editReply({
-          content: '❌ ไม่สามารถเล่นเพลงนี้ได้ (ลองค้นหาเป็นชื่อเพลง หรือใช้ลิงก์ SoundCloud / Spotify แทนครับ)',
+          content: '❌ ไม่สามารถเล่นเพลงนี้ได้ (ลองค้นหาเป็นชื่อเพลง หรือใช้ลิงก์ SoundCloud / ไฟล์เสียงแทนครับ)',
         });
       }
     }
