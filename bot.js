@@ -52,8 +52,10 @@ const client = new Client({
   ],
 });
 
-// ตั้งค่าตัวเล่นเพลง
-export const player = new Player(client);
+// ตั้งค่าตัวเล่นเพลง (บังคับ skipFFmpeg: false ให้ใช้ FFmpeg แปลงเสียงเสมอ)
+export const player = new Player(client, {
+  skipFFmpeg: false,
+});
 
 console.log('--- VOICE REPORT ---\n' + generateDependencyReport());
 console.log('FFMPEG_PATH:', process.env.FFMPEG_PATH || 'NOT FOUND');
