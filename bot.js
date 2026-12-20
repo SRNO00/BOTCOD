@@ -12,6 +12,8 @@ import {
   SlashCommandBuilder,
 } from 'discord.js';
 import mongoose from 'mongoose';
+import { Player } from 'discord-player';
+import { DefaultExtractors } from '@discord-player/extractor';
 
 import setupCommand, { handleSetupInteraction } from './commands/setup.js';
 import charCommand, { handleCharInteraction, getActiveCharacter } from './commands/char.js';
@@ -23,12 +25,12 @@ import gambleCommand, { handleGambleInteraction } from './commands/gamble.js';
 import phoneCommand, { handlePhoneInteraction } from './commands/phone.js';
 import staffCommand, { handleStaffInteraction } from './commands/staff.js';
 import diceCommand, { handleDiceInteraction } from './commands/dice.js';
-import lotteryCommand, { handleLotteryInteraction } from './commands/lottery.js';
+import lotteryCommand, { handleLotteryInteraction, runAutomatedLotteryDraws } from './commands/lottery.js';
 import petCommand, { handlePetInteraction } from './commands/pet.js';
 import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } from './commands/payroll_tax.js';
 import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
 import dailyCommand, { handleDailyInteraction } from './commands/daily.js';
-import { runAutomatedLotteryDraws } from './commands/lottery.js';
+import musicCommand from './commands/music.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
@@ -36,7 +38,31 @@ const TOKEN = process.env.DISCORD_TOKEN || process.env.TOKEN;
 const MONGO_URI = process.env.MONGO_URI;
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildVoiceStates, // เพิ่มสำหรับระบบเพลง
+  ],
+});
+
+// ตั้งค่าตัวเล่นเพลง
+export const player = new Player(client);
+
+player.events.on('playerStart', (queue, track) => {
+  queue.metadata?.channel
+    ?.send(`🎶 กำลังเล่น: **${track.title}** (\`${track.duration}\`)`)
+    .catch(() => {});
+});
+
+player.events.on('error', (queue, error) => {
+  console.error(`[Music Queue Error] ${error.message}`);
+});
+
+player.events.on('playerError', (queue, error) => {
+  console.error(`[Music Player Error] ${error.message}`);
+  queue.metadata?.channel
+    ?.send('❌ เกิดข้อผิดพลาดในการเล่นเพลงนี้ ข้ามไปเพลงถัดไป...')
+    .catch(() => {});
 });
 
 const pingCommand = {
@@ -63,6 +89,7 @@ commands.set(petCommand.data.name, petCommand);
 commands.set(payrollCommand.data.name, payrollCommand);
 commands.set(menuCommand.data.name, menuCommand);
 commands.set(dailyCommand.data.name, dailyCommand);
+commands.set(musicCommand.data.name, musicCommand); // ลงทะเบียนคำสั่ง /เพลง
 
 // ผูกเข้า client.commands เพื่อให้ปุ่มใน /เมนูผู้เล่น เรียกใช้งานคำสั่งอื่นๆ ได้
 client.commands = commands;
@@ -78,6 +105,14 @@ let isPayrollRunning = false;
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}!`);
+
+  // โหลดตัวดึงเพลง (DefaultExtractors)
+  try {
+    await player.extractors.loadMulti(DefaultExtractors);
+    console.log('✅ โหลดระบบเล่นเพลงเรียบร้อย!');
+  } catch (err) {
+    console.error('❌ โหลด Extractors ไม่สำเร็จ:', err);
+  }
 
   const rest = new REST({ version: '10' }).setToken(TOKEN);
   try {
@@ -299,7 +334,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await interaction.reply({
         content: '❌ เกิดข้อผิดพลาดในการประมวลผล กรุณาลองใหม่อีกครั้ง',
         flags: [MessageFlags.Ephemeral],
-      }).catch(() => { });
+      }).catch(() => {});
     }
   }
 });
