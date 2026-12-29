@@ -38,6 +38,10 @@ import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } f
 import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
 import dailyCommand, { handleDailyInteraction } from './commands/daily.js';
 import musicCommand from './commands/music.js';
+import { forageCommand, forageAdminCommand } from './commands/forage.js';
+import { missionCommand, handleMissionInteraction } from './commands/mission.js';
+import timerCommand from './commands/timer.js';
+import travelCommand, { handleTravelInteraction } from './commands/travel.js';
 import CharacterWallet from './models/CharacterWallet.js';
 import GuildConfig from './models/GuildConfig.js';
 
@@ -109,7 +113,12 @@ commands.set(petCommand.data.name, petCommand);
 commands.set(payrollCommand.data.name, payrollCommand);
 commands.set(menuCommand.data.name, menuCommand);
 commands.set(dailyCommand.data.name, dailyCommand);
-commands.set(musicCommand.data.name, musicCommand); // ลงทะเบียนคำสั่ง /เพลง
+commands.set(musicCommand.data.name, musicCommand);
+commands.set(forageCommand.data.name, forageCommand);
+commands.set(forageAdminCommand.data.name, forageAdminCommand);
+commands.set(missionCommand.data.name, missionCommand);
+commands.set(timerCommand.data.name, timerCommand);
+commands.set(travelCommand.data.name, travelCommand);
 
 // ผูกเข้า client.commands เพื่อให้ปุ่มใน /เมนูผู้เล่น เรียกใช้งานคำสั่งอื่นๆ ได้
 client.commands = commands;
@@ -126,7 +135,6 @@ let isPayrollRunning = false;
 client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Logged in as ${readyClient.user.tag}!`);
 
-  // โหลดตัวดึงเพลง (DefaultExtractors)
   try {
     await player.extractors.loadMulti(DefaultExtractors);
     console.log('✅ โหลดระบบเล่นเพลงเรียบร้อย!');
@@ -145,9 +153,8 @@ client.once(Events.ClientReady, async (readyClient) => {
     console.error('❌ ลงทะเบียนคำสั่งไม่สำเร็จ:', error);
   }
 
-  // รวมเหลือ setInterval ตัวเดียว พร้อมตัวล็อกกันรันซ้อนและดัก Error
   setInterval(async () => {
-    if (mongoose.connection.readyState !== 1) return; // รอให้ต่อ MongoDB เสร็จก่อน
+    if (mongoose.connection.readyState !== 1) return;
 
     if (!isPayrollRunning) {
       isPayrollRunning = true;
@@ -241,6 +248,16 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
     if (interaction.customId?.startsWith('daily_')) {
       await handleDailyInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('mission_')) {
+      await handleMissionInteraction(interaction);
+      return;
+    }
+
+    if (interaction.customId?.startsWith('travel_')) {
+      await handleTravelInteraction(interaction);
       return;
     }
 
