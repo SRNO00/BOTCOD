@@ -32,8 +32,868 @@ import { getOrCreateCurrentDraw, announceLotteryResult } from './lottery.js';
 import { PET_SPECIES, getPetPrice } from './pet.js';
 import { runAutomatedPayrollAndTax, getPersonalBrackets } from './payroll_tax.js';
 import { Mission, MissionProgress } from '../models/Mission.js';
-import { buildStaffMissionButtonRow, handleStaffMissionInteraction } from './staff_mission.js';
-import { buildStaffTravelButtonRow, handleStaffTravelInteraction } from './staff_travel.js';
+import { TravelLocation, TravelSettings } from '../models/TravelLocation.js';
+
+// ============================================================================
+// รวมระบบภารกิจ (Mission Admin) และระบบเดินทาง (Travel Admin) ไว้ในไฟล์นี้โดยตรง
+// ============================================================================
+
+/**
+ * เรียกใช้ฟังก์ชันนี้เพื่อสร้างแถวปุ่ม "📜 ระบบภารกิจ (กระดานเควส)" ไปวางในแผง /สตาฟ
+ */
+export function buildStaffMissionButtonRow() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('staff_mission_menu')
+      .setLabel('📜 ระบบภารกิจ (กระดานเควส)')
+      .setStyle(ButtonStyle.Primary)
+  );
+}
+
+/**
+ * จัดการ interaction ที่ customId ขึ้นต้นด้วย staff_mission_ หรือ staff_modal:mission:
+ * คืนค่า true หากจัดการแล้ว, false หากไม่ใช่ interaction ของระบบภารกิจ
+ */
+export async function handleStaffMissionInteraction(interaction) {
+  const customId = interaction.customId || '';
+  const isMissionBtnOrSelect = customId.startsWith('staff_mission_');
+  const isMissionModal = interaction.isModalSubmit() && customId.startsWith('staff_modal:mission:');
+  if (!isMissionBtnOrSelect && !isMissionModal) return false;
+
+  const guildId = interaction.guild.id;
+  const config = await GuildConfig.findOne({ guildId });
+  const currencyName = config?.currencyName || 'เหรียญทอง';
+  const currencyIcon = config?.currencyIcon || '🪙';
+
+  // --- StringSelectMenu ---
+  if (interaction.isStringSelectMenu() && customId === 'staff_mission_pick_manage') {
+    const missionId = interaction.values[0];
+    const m = await Mission.findById(missionId);
+    if (!m) {
+      await interaction.update({ content: '❌ ไม่พบภารกิจนี้แล้ว', components: [] });
+      return true;
+    }
+
+    const receiverText = m.receiverUserId
+      ? `<@${m.receiverUserId}>`
+      : m.receiverRoleId
+        ? `<@&${m.receiverRoleId}>`
+        : '*ไม่ได้ระบุ*';
+
+    const row1 = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_edit:${m._id}`)
+        .setLabel('✏️ แก้ไขรายละเอียด/โควต้า')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_set_recv_user:${m._id}`)
+        .setLabel('👤 ตั้งสตาฟรับของ')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_set_recv_role:${m._id}`)
+        .setLabel('👥 ตั้งยศรับของ')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_set_allow_role:${m._id}`)
+        .setLabel('🔒 ตั้งยศที่รับได้')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_set_reward_role:${m._id}`)
+        .setLabel('🏅 ตั้งยศรางวัล')
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    const row2 = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_toggle:${m._id}`)
+        .setLabel(m.enabled ? '🔴 ปิดภารกิจชั่วคราว' : '🟢 เปิดภารกิจ')
+        .setStyle(m.enabled ? ButtonStyle.Danger : ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`staff_mission_delete:${m._id}`)
+        .setLabel('🗑️ ลบภารกิจถาวร')
+        .setStyle(ButtonStyle.Danger)
+    );
+
+    await interaction.update({
+      content:
+        `### 📜 จัดการภารกิจ: ${m.title}\n` +
+        `• **สถานะ:** ${m.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'}\n` +
+        `• **ต้องส่ง:** **${m.requiredItemName}** × \`${m.requiredQty}\`\n` +
+        `• **เงินรางวัล:** ${currencyIcon} \`${m.rewardMoney.toLocaleString()}\` ${currencyName}\n` +
+        `• **โควต้าคงเหลือ:** \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ`}\`\n` +
+        `• **ผู้รับของ:** ${receiverText}\n` +
+        `• **ยศที่รับได้:** ${m.allowedRoleId ? `<@&${m.allowedRoleId}>` : 'ทุกคน'}\n` +
+        `• **ยศรางวัล:** ${m.rewardRoleId ? `<@&${m.rewardRoleId}>` : 'ไม่มี'}`,
+      components: [row1, row2],
+    });
+    return true;
+  }
+
+  // --- UserSelectMenu ---
+  if (interaction.isUserSelectMenu()) {
+    if (customId.startsWith('staff_mission_recv_user_sel:')) {
+      const missionId = customId.split(':')[1];
+      const pickedUserId = interaction.values[0];
+      const m = await Mission.findByIdAndUpdate(
+        missionId,
+        { $set: { receiverUserId: pickedUserId, receiverRoleId: null } },
+        { new: true }
+      );
+      await interaction.update({
+        content: `✅ ตั้งผู้รับของภารกิจ **${m?.title}** เป็น <@${pickedUserId}> เรียบร้อยแล้ว!`,
+        components: [],
+      });
+      return true;
+    }
+
+    if (customId === 'staff_mission_reset_user_sel') {
+      const pickedUserId = interaction.values[0];
+      const member = await interaction.guild.members.fetch(pickedUserId).catch(() => null);
+      const char = await getActiveCharacter(guildId, pickedUserId, member);
+      if (!char) {
+        await interaction.update({
+          content: `❌ <@${pickedUserId}> ยังไม่มีตัวละครที่อนุมัติ`,
+          components: [],
+        });
+        return true;
+      }
+      await MissionProgress.deleteMany({ guildId, characterId: char._id });
+      await interaction.update({
+        content: `✅ รีเซ็ตประวัติภารกิจทั้งหมดของ **${char.name}** (<@${pickedUserId}>) เรียบร้อยแล้ว!`,
+        components: [],
+      });
+      return true;
+    }
+  }
+
+  // --- RoleSelectMenu ---
+  if (interaction.isRoleSelectMenu() && customId.startsWith('staff_mission_role_sel:')) {
+    const [, field, missionId] = customId.split(':');
+    const roleId = interaction.values[0];
+
+    const update = {};
+    let label = '';
+    if (field === 'recv') {
+      update.receiverRoleId = roleId;
+      update.receiverUserId = null;
+      label = 'ยศผู้รับของ';
+    } else if (field === 'allow') {
+      update.allowedRoleId = roleId;
+      label = 'ยศที่รับภารกิจได้';
+    } else if (field === 'reward') {
+      update.rewardRoleId = roleId;
+      label = 'ยศรางวัลเมื่อส่งสำเร็จ';
+    }
+
+    const m = await Mission.findByIdAndUpdate(missionId, { $set: update }, { new: true });
+    await interaction.update({
+      content: `✅ ตั้งค่า **${label}** ของภารกิจ **${m?.title}** เป็น <@&${roleId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  // --- Buttons ---
+  if (interaction.isButton()) {
+    if (customId === 'staff_mission_menu') {
+      const missions = await Mission.find({ guildId }).sort({ createdAt: -1 });
+      const preview = missions.length
+        ? missions
+            .slice(0, 15)
+            .map((m, i) => {
+              const status = m.enabled ? '🟢' : '🔴';
+              const stockText = m.stock === -1 ? 'ไม่จำกัด' : `เหลือ ${m.stock}`;
+              return `**${i + 1}.** ${status} **${m.title}** — ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า: \`${stockText}\``;
+            })
+            .join('\n')
+        : '*ยังไม่มีภารกิจในระบบ กดปุ่ม **➕ สร้างภารกิจใหม่** เพื่อเริ่มต้น*';
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('staff_mission_create')
+          .setLabel('➕ สร้างภารกิจใหม่')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('staff_mission_reset_menu')
+          .setLabel('🔄 รีเซ็ตประวัติผู้เล่น')
+          .setStyle(ButtonStyle.Secondary)
+      );
+
+      const components = [row];
+      if (missions.length > 0) {
+        components.push(
+          new ActionRowBuilder().addComponents(
+            new StringSelectMenuBuilder()
+              .setCustomId('staff_mission_pick_manage')
+              .setPlaceholder('เลือกภารกิจที่ต้องการแก้ไข / ตั้งผู้รับของ / เปิด-ปิด / ลบ...')
+              .addOptions(
+                missions.slice(0, 25).map((m) => ({
+                  label: `${m.enabled ? '🟢' : '🔴'} ${m.title}`.slice(0, 100),
+                  description: `ส่ง ${m.requiredItemName} x${m.requiredQty} | รางวัล ${m.rewardMoney} ${currencyName}`.slice(0, 100),
+                  value: m._id.toString(),
+                }))
+              )
+          )
+        );
+      }
+
+      await interaction.reply({
+        content: `### 📜 จัดการระบบภารกิจ (ทั้งหมด ${missions.length} รายการ)\n${preview}`,
+        components,
+        flags: [MessageFlags.Ephemeral],
+      });
+      return true;
+    }
+
+    if (customId === 'staff_mission_create') {
+      const modal = new ModalBuilder()
+        .setCustomId('staff_modal:mission:create')
+        .setTitle('➕ สร้างภารกิจใหม่')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_title')
+              .setLabel('ชื่อภารกิจ')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น หาสมุนไพรแผดตะวัน')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_item')
+              .setLabel('ชื่อไอเท็มที่ต้องส่ง (ตรงกับในกระเป๋า)')
+              .setStyle(TextInputStyle.Short)
+              .setPlaceholder('เช่น สมุนไพรแผดตะวัน')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_qty')
+              .setLabel('จำนวนไอเท็มที่ต้องส่ง (ตัวเลข)')
+              .setStyle(TextInputStyle.Short)
+              .setValue('1')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_reward')
+              .setLabel('เงินรางวัล (ตัวเลข)')
+              .setStyle(TextInputStyle.Short)
+              .setValue('100')
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_stock')
+              .setLabel('โควต้าทั้งเซิร์ฟ (-1 = ไม่จำกัด)')
+              .setStyle(TextInputStyle.Short)
+              .setValue('-1')
+              .setRequired(true)
+          )
+        );
+      await interaction.showModal(modal);
+      return true;
+    }
+
+    if (customId.startsWith('staff_mission_edit:')) {
+      const missionId = customId.split(':')[1];
+      const m = await Mission.findById(missionId);
+      if (!m) {
+        await interaction.reply({ content: '❌ ไม่พบภารกิจนี้แล้ว', flags: [MessageFlags.Ephemeral] });
+        return true;
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:mission:edit:${m._id}`)
+        .setTitle(`✏️ แก้ไข: ${m.title}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_title')
+              .setLabel('ชื่อภารกิจ')
+              .setStyle(TextInputStyle.Short)
+              .setValue(m.title)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_item')
+              .setLabel('ชื่อไอเท็มที่ต้องส่ง')
+              .setStyle(TextInputStyle.Short)
+              .setValue(m.requiredItemName)
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_qty')
+              .setLabel('จำนวนไอเท็มที่ต้องส่ง')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(m.requiredQty))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_reward')
+              .setLabel('เงินรางวัล')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(m.rewardMoney))
+              .setRequired(true)
+          ),
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_stock')
+              .setLabel('โควต้า (-1 = ไม่จำกัด, 0 = ปิดรับ)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(m.stock))
+              .setRequired(true)
+          )
+        );
+      await interaction.showModal(modal);
+      return true;
+    }
+
+    if (customId.startsWith('staff_mission_set_recv_user:')) {
+      const missionId = customId.split(':')[1];
+      await interaction.update({
+        content: '👤 **เลือกสตาฟ/ผู้เล่นที่จะได้รับของภารกิจเข้ากระเป๋า:**',
+        components: [
+          new ActionRowBuilder().addComponents(
+            new UserSelectMenuBuilder()
+              .setCustomId(`staff_mission_recv_user_sel:${missionId}`)
+              .setPlaceholder('เลือกผู้รับของภารกิจ...')
+              .setMinValues(1)
+              .setMaxValues(1)
+          ),
+        ],
+      });
+      return true;
+    }
+
+    if (
+      customId.startsWith('staff_mission_set_recv_role:') ||
+      customId.startsWith('staff_mission_set_allow_role:') ||
+      customId.startsWith('staff_mission_set_reward_role:')
+    ) {
+      const [prefix, missionId] = customId.split(':');
+      const field = prefix.includes('recv') ? 'recv' : prefix.includes('allow') ? 'allow' : 'reward';
+      const titleMap = {
+        recv: '👥 **เลือกยศที่จะได้รับของภารกิจเข้ากระเป๋า:**',
+        allow: '🔒 **เลือกยศที่สามารถมองเห็นและรับภารกิจนี้ได้:**',
+        reward: '🏅 **เลือกยศรางวัลที่จะมอบให้ผู้เล่นเมื่อส่งสำเร็จ:**',
+      };
+      await interaction.update({
+        content: titleMap[field],
+        components: [
+          new ActionRowBuilder().addComponents(
+            new RoleSelectMenuBuilder()
+              .setCustomId(`staff_mission_role_sel:${field}:${missionId}`)
+              .setPlaceholder('เลือกยศ...')
+              .setMinValues(1)
+              .setMaxValues(1)
+          ),
+        ],
+      });
+      return true;
+    }
+
+    if (customId.startsWith('staff_mission_toggle:')) {
+      const missionId = customId.split(':')[1];
+      const m = await Mission.findById(missionId);
+      if (!m) {
+        await interaction.update({ content: '❌ ไม่พบภารกิจนี้แล้ว', components: [] });
+        return true;
+      }
+      m.enabled = !m.enabled;
+      await m.save();
+      await interaction.update({
+        content: `${m.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'} ภารกิจ **${m.title}** เรียบร้อยแล้ว!`,
+        components: [],
+      });
+      return true;
+    }
+
+    if (customId.startsWith('staff_mission_delete:')) {
+      const missionId = customId.split(':')[1];
+      const m = await Mission.findByIdAndDelete(missionId);
+      if (m) await MissionProgress.deleteMany({ guildId, missionId: m._id });
+      await interaction.update({
+        content: m ? `🗑️ ลบภารกิจ **${m.title}** ออกจากระบบเรียบร้อยแล้ว!` : '❌ ไม่พบภารกิจนี้แล้ว',
+        components: [],
+      });
+      return true;
+    }
+
+    if (customId === 'staff_mission_reset_menu') {
+      await interaction.update({
+        content: '🔄 **เลือกผู้เล่นที่ต้องการรีเซ็ตประวัติภารกิจทั้งหมดของตัวละครหลัก:**',
+        components: [
+          new ActionRowBuilder().addComponents(
+            new UserSelectMenuBuilder()
+              .setCustomId('staff_mission_reset_user_sel')
+              .setPlaceholder('เลือกผู้เล่น...')
+              .setMinValues(1)
+              .setMaxValues(1)
+          ),
+        ],
+      });
+      return true;
+    }
+  }
+
+  // --- Modal Submit ---
+  if (isMissionModal) {
+    const [, , mode, param1] = customId.split(':');
+    const title = interaction.fields.getTextInputValue('m_title').trim();
+    const requiredItemName = interaction.fields.getTextInputValue('m_item').trim();
+    const requiredQty = Math.max(1, parseInt(interaction.fields.getTextInputValue('m_qty'), 10) || 1);
+    const rewardMoney = Math.max(0, parseInt(interaction.fields.getTextInputValue('m_reward'), 10) || 0);
+    const rawStock = parseInt(interaction.fields.getTextInputValue('m_stock'), 10);
+    const stock = isNaN(rawStock) || rawStock < -1 ? -1 : rawStock;
+
+    if (mode === 'create') {
+      await Mission.create({
+        guildId,
+        title,
+        requiredItemName,
+        requiredQty,
+        rewardMoney,
+        stock,
+        enabled: true,
+      });
+      await interaction.reply({
+        content:
+          `✅ สร้างภารกิจ **${title}** เรียบร้อยแล้ว!\n` +
+          `• ต้องส่ง: **${requiredItemName}** × \`${requiredQty}\`\n` +
+          `• เงินรางวัล: ${currencyIcon} \`${rewardMoney.toLocaleString()}\` ${currencyName}\n` +
+          `• โควต้า: \`${stock === -1 ? 'ไม่จำกัด' : `${stock} รอบ`}\`\n` +
+          `*(กดปุ่ม **📜 ระบบภารกิจ** อีกครั้งแล้วเลือกภารกิจนี้เพื่อตั้ง **สตาฟผู้รับของ / ยศที่รับได้ / ยศรางวัล**)*`,
+        flags: [MessageFlags.Ephemeral],
+      });
+      return true;
+    }
+
+    if (mode === 'edit') {
+      const m = await Mission.findByIdAndUpdate(
+        param1,
+        { $set: { title, requiredItemName, requiredQty, rewardMoney, stock } },
+        { new: true }
+      );
+      await interaction.reply({
+        content: m
+          ? `✅ อัปเดตภารกิจ **${m.title}** เรียบร้อยแล้ว! (ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า \`${m.stock === -1 ? 'ไม่จำกัด' : m.stock}\`)`
+          : '❌ ไม่พบภารกิจนี้แล้ว',
+        flags: [MessageFlags.Ephemeral],
+      });
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// เก็บข้อมูลชั่วคราวตอนสร้างสถานที่ใหม่ (ก่อนขั้นตอนเลือกยศ)
+const travelPendingCreate = new Map();
+
+export function buildStaffTravelButtonRow() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('staff_travel_menu')
+      .setLabel('🧭 ระบบเดินทาง (เปลี่ยนยศ)')
+      .setStyle(ButtonStyle.Primary)
+  );
+}
+
+async function renderTravelAdminReply(guildId, mode = 'reply', interaction) {
+  const config = await GuildConfig.findOne({ guildId });
+  const currencyName = config?.currencyName || 'เหรียญทอง';
+  const currencyIcon = config?.currencyIcon || '🪙';
+
+  const locations = await TravelLocation.find({ guildId }).sort({ group: 1, name: 1 });
+  const settings = await TravelSettings.findOne({ guildId });
+  const logText = settings?.logChannelId ? `<#${settings.logChannelId}>` : '*ยังไม่ได้กำหนด*';
+
+  const lines = locations.length
+    ? locations
+        .map((l, i) => {
+          const st = l.isOpen ? '🟢 เปิด' : '🔴 ปิด';
+          const costStr = l.cost > 0 ? `${currencyIcon}\`${l.cost}\`` : 'ฟรี';
+          return `**${i + 1}.** ${l.icon} **${l.name}** [${l.group}] (${st}) — ยศ: <@&${l.roleId}> | ราคา: ${costStr} | CD: \`${l.cooldownSec}s\``;
+        })
+        .join('\n')
+    : '*ยังไม่มีสถานที่เดินทางในระบบ กดปุ่ม **➕ เพิ่มสถานที่ใหม่** เพื่อเริ่มต้น*';
+
+  const row1 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('staff_travel_add')
+      .setLabel('➕ เพิ่มสถานที่ใหม่')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('staff_travel_set_log')
+      .setLabel('📢 เลือกห้อง Log เดินทาง')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const components = [row1];
+
+  if (locations.length > 0) {
+    components.push(
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId('staff_travel_manage_select')
+          .setPlaceholder('เลือกสถานที่เพื่อ แก้ไข / เปิด-ปิด / เปลี่ยนยศ / ลบ...')
+          .addOptions(
+            locations.slice(0, 25).map((l) => ({
+              label: `${l.icon} ${l.name} (${l.group})`.slice(0, 100),
+              description: `${l.isOpen ? 'เปิดอยู่' : 'ปิดอยู่'} | ค่าเดินทาง ${l.cost} | CD ${l.cooldownSec}s`.slice(0, 100),
+              value: l._id.toString(),
+            }))
+          )
+      )
+    );
+  }
+
+  const payload = {
+    content:
+      `### 🧭 จัดการระบบเดินทาง (เปลี่ยนยศอัตโนมัติ)\n` +
+      `• **ห้องแจ้งเตือนการเดินทาง:** ${logText}\n` +
+      `• *สถานที่ที่มีชื่อ **กลุ่มพื้นที่** เดียวกัน จะถอดยศเก่าออกและแทนที่ด้วยยศใหม่ให้ลูกโรลอัตโนมัติ*\n\n` +
+      `${lines}`,
+    components,
+    flags: mode === 'reply' ? [MessageFlags.Ephemeral] : undefined,
+  };
+
+  if (mode === 'update') return interaction.update(payload);
+  return interaction.reply(payload);
+}
+
+export async function handleStaffTravelInteraction(interaction) {
+  const id = interaction.customId;
+  if (!id || !id.startsWith('staff_travel_')) return false;
+
+  const guildId = interaction.guild.id;
+  const userId = interaction.user.id;
+
+  // เปิดหน้าหลักจัดการระบบเดินทาง
+  if (interaction.isButton() && id === 'staff_travel_menu') {
+    await renderTravelAdminReply(guildId, 'reply', interaction);
+    return true;
+  }
+
+  // เปิด Modal เพิ่มสถานที่ใหม่
+  if (interaction.isButton() && id === 'staff_travel_add') {
+    const modal = new ModalBuilder()
+      .setCustomId('staff_travel_modal_add')
+      .setTitle('➕ เพิ่มสถานที่เดินทางใหม่')
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('name')
+            .setLabel('ชื่อสถานที่ (เช่น ทวีปตะวันออก)')
+            .setStyle(TextInputStyle.Short)
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('group')
+            .setLabel('กลุ่มพื้นที่ (เช่น ทวีป หรือ เมือง)')
+            .setStyle(TextInputStyle.Short)
+            .setValue('ทวีป')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('desc')
+            .setLabel('คำอธิบายสถานที่สั้นๆ')
+            .setStyle(TextInputStyle.Short)
+            .setValue('เดินทางไปยังพื้นที่นี้')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('cost')
+            .setLabel('ค่าเดินทาง (ใส่ 0 ถ้าฟรี)')
+            .setStyle(TextInputStyle.Short)
+            .setValue('0')
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('cooldown')
+            .setLabel('คูลดาวน์ก่อนเดินทางครั้งต่อไป (วินาที, 0=ไม่มี)')
+            .setStyle(TextInputStyle.Short)
+            .setValue('0')
+            .setRequired(true)
+        )
+      );
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // รับค่า Modal สร้างสถานที่ → ให้เลือกยศ Discord
+  if (interaction.isModalSubmit() && id === 'staff_travel_modal_add') {
+    const name = interaction.fields.getTextInputValue('name').trim();
+    const group = interaction.fields.getTextInputValue('group').trim() || 'ทวีป';
+    const description = interaction.fields.getTextInputValue('desc').trim() || 'พื้นที่เดินทาง';
+    const cost = Math.max(0, parseInt(interaction.fields.getTextInputValue('cost'), 10) || 0);
+    const cooldownSec = Math.max(0, parseInt(interaction.fields.getTextInputValue('cooldown'), 10) || 0);
+
+    travelPendingCreate.set(userId, { name, group, description, cost, cooldownSec });
+
+    const roleRow = new ActionRowBuilder().addComponents(
+      new RoleSelectMenuBuilder()
+        .setCustomId('staff_travel_pick_role_new')
+        .setPlaceholder('เลือกยศ Discord ที่ผูกกับสถานที่นี้...')
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+
+    await interaction.reply({
+      content: `🏷️ ขั้นตอนสุดท้าย: เลือก **ยศ Discord** สำหรับสถานที่ **${name}** *(กลุ่ม: ${group})*`,
+      components: [roleRow],
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  // บันทึกสถานที่ใหม่หลังเลือกยศ
+  if (interaction.isRoleSelectMenu() && id === 'staff_travel_pick_role_new') {
+    const data = travelPendingCreate.get(userId);
+    if (!data) {
+      await interaction.update({
+        content: '⚠️ ข้อมูลการสร้างหมดอายุ กรุณากดเพิ่มสถานที่ใหม่อีกครั้ง',
+        components: [],
+      });
+      return true;
+    }
+
+    const roleId = interaction.values[0];
+    await TravelLocation.create({
+      guildId,
+      name: data.name,
+      group: data.group,
+      description: data.description,
+      cost: data.cost,
+      cooldownSec: data.cooldownSec,
+      roleId,
+      isOpen: true,
+    });
+    travelPendingCreate.delete(userId);
+
+    await interaction.update({
+      content: `✅ สร้างสถานที่ **${data.name}** *(กลุ่ม: ${data.group})* ผูกกับยศ <@&${roleId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  // เลือกสถานที่เพื่อจัดการต่อ
+  if (interaction.isStringSelectMenu() && id === 'staff_travel_manage_select') {
+    const locId = interaction.values[0];
+    const loc = await TravelLocation.findOne({ _id: locId, guildId });
+    if (!loc) {
+      await interaction.update({ content: '⚠️ ไม่พบสถานที่นี้', components: [] });
+      return true;
+    }
+
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_travel_edit:${loc._id}`)
+        .setLabel('✏️ แก้ไขข้อมูล')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`staff_travel_change_role:${loc._id}`)
+        .setLabel('🏷️ เปลี่ยนยศที่ผูก')
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`staff_travel_toggle:${loc._id}`)
+        .setLabel(loc.isOpen ? '🔴 ปิดเดินทาง' : '🟢 เปิดเดินทาง')
+        .setStyle(loc.isOpen ? ButtonStyle.Danger : ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`staff_travel_delete:${loc._id}`)
+        .setLabel('🗑️ ลบสถานที่')
+        .setStyle(ButtonStyle.Danger)
+    );
+
+    await interaction.reply({
+      content:
+        `⚙️ **จัดการสถานที่:** ${loc.icon} **${loc.name}** [${loc.group}]\n` +
+        `• ยศที่ผูก: <@&${loc.roleId}> | ค่าเดินทาง: \`${loc.cost}\` | คูลดาวน์: \`${loc.cooldownSec}s\` | สถานะ: ${loc.isOpen ? '🟢 เปิด' : '🔴 ปิด'}`,
+      components: [row],
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  // เปิด Modal แก้ไขข้อมูลสถานที่
+  if (interaction.isButton() && id.startsWith('staff_travel_edit:')) {
+    const locId = id.split(':')[1];
+    const loc = await TravelLocation.findOne({ _id: locId, guildId });
+    if (!loc) {
+      await interaction.reply({ content: '⚠️ ไม่พบสถานที่นี้', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`staff_travel_modal_edit:${loc._id}`)
+      .setTitle(`✏️ แก้ไข: ${loc.name}`.slice(0, 45))
+      .addComponents(
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('name')
+            .setLabel('ชื่อสถานที่')
+            .setStyle(TextInputStyle.Short)
+            .setValue(loc.name)
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('group')
+            .setLabel('กลุ่มพื้นที่')
+            .setStyle(TextInputStyle.Short)
+            .setValue(loc.group)
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('desc')
+            .setLabel('คำอธิบายสถานที่')
+            .setStyle(TextInputStyle.Short)
+            .setValue(loc.description)
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('cost')
+            .setLabel('ค่าเดินทาง (0 = ฟรี)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(loc.cost))
+            .setRequired(true)
+        ),
+        new ActionRowBuilder().addComponents(
+          new TextInputBuilder()
+            .setCustomId('cooldown')
+            .setLabel('คูลดาวน์ (วินาที)')
+            .setStyle(TextInputStyle.Short)
+            .setValue(String(loc.cooldownSec))
+            .setRequired(true)
+        )
+      );
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // รับค่า Modal แก้ไขสถานที่
+  if (interaction.isModalSubmit() && id.startsWith('staff_travel_modal_edit:')) {
+    const locId = id.split(':')[1];
+    const name = interaction.fields.getTextInputValue('name').trim();
+    const group = interaction.fields.getTextInputValue('group').trim() || 'ทวีป';
+    const description = interaction.fields.getTextInputValue('desc').trim() || 'พื้นที่เดินทาง';
+    const cost = Math.max(0, parseInt(interaction.fields.getTextInputValue('cost'), 10) || 0);
+    const cooldownSec = Math.max(0, parseInt(interaction.fields.getTextInputValue('cooldown'), 10) || 0);
+
+    await TravelLocation.findOneAndUpdate(
+      { _id: locId, guildId },
+      { $set: { name, group, description, cost, cooldownSec } }
+    );
+
+    await interaction.reply({
+      content: `✅ อัปเดตสถานที่ **${name}** เรียบร้อยแล้ว!`,
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  // เปลี่ยนยศที่ผูกกับสถานที่
+  if (interaction.isButton() && id.startsWith('staff_travel_change_role:')) {
+    const locId = id.split(':')[1];
+    const roleRow = new ActionRowBuilder().addComponents(
+      new RoleSelectMenuBuilder()
+        .setCustomId(`staff_travel_pick_role_edit:${locId}`)
+        .setPlaceholder('เลือกยศ Discord ใหม่สำหรับสถานที่นี้...')
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+    await interaction.update({
+      content: '🏷️ เลือกยศ Discord ใหม่ที่ต้องการผูกกับสถานที่นี้:',
+      components: [roleRow],
+    });
+    return true;
+  }
+
+  if (interaction.isRoleSelectMenu() && id.startsWith('staff_travel_pick_role_edit:')) {
+    const locId = id.split(':')[1];
+    const roleId = interaction.values[0];
+    const loc = await TravelLocation.findOneAndUpdate(
+      { _id: locId, guildId },
+      { $set: { roleId } },
+      { new: true }
+    );
+    await interaction.update({
+      content: `✅ เปลี่ยนยศของ **${loc?.name || 'สถานที่'}** เป็น <@&${roleId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  // เปิด/ปิดสถานที่
+  if (interaction.isButton() && id.startsWith('staff_travel_toggle:')) {
+    const locId = id.split(':')[1];
+    const loc = await TravelLocation.findOne({ _id: locId, guildId });
+    if (!loc) return true;
+    loc.isOpen = !loc.isOpen;
+    await loc.save();
+    await interaction.update({
+      content: `✅ สถานที่ **${loc.name}** ถูกเปลี่ยนสถานะเป็น **${loc.isOpen ? '🟢 เปิดให้เดินทาง' : '🔴 ปิดให้เดินทาง'}** เรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  // ลบสถานที่
+  if (interaction.isButton() && id.startsWith('staff_travel_delete:')) {
+    const locId = id.split(':')[1];
+    const loc = await TravelLocation.findOneAndDelete({ _id: locId, guildId });
+    await interaction.update({
+      content: `🗑️ ลบสถานที่ **${loc?.name || ''}** ออกจากระบบเรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  // ตั้งค่าห้อง Log การเดินทาง
+  if (interaction.isButton() && id === 'staff_travel_set_log') {
+    const chRow = new ActionRowBuilder().addComponents(
+      new ChannelSelectMenuBuilder()
+        .setCustomId('staff_travel_pick_log_channel')
+        .setPlaceholder('เลือกห้องแชทสำหรับแจ้งเตือนการเดินทาง...')
+        .setChannelTypes(ChannelType.GuildText)
+        .setMinValues(1)
+        .setMaxValues(1)
+    );
+    await interaction.reply({
+      content: '📢 เลือกห้องสำหรับส่งแจ้งเตือนเมื่อมีลูกโรลเดินทาง:',
+      components: [chRow],
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  if (interaction.isChannelSelectMenu() && id === 'staff_travel_pick_log_channel') {
+    const logChannelId = interaction.values[0];
+    await TravelSettings.findOneAndUpdate(
+      { guildId },
+      { $set: { logChannelId } },
+      { upsert: true }
+    );
+    await interaction.update({
+      content: `✅ ตั้งค่าห้อง Log การเดินทางเป็น <#${logChannelId}> เรียบร้อยแล้ว!`,
+      components: [],
+    });
+    return true;
+  }
+
+  return false;
+}
 
 const ITEMS_PER_PAGE = 10;
 const VIEW_PER_PAGE = 10;
