@@ -72,18 +72,29 @@ player.events.on('connection', (queue) => {
   console.log('[Music] เชื่อมต่อห้องเสียงแล้ว');
 });
 
+player.events.on('disconnect', (queue) => {
+  console.log('[Music] ตัดการเชื่อมต่อจากห้องเสียงแล้ว');
+});
+
 player.events.on('playerStart', (queue, track) => {
+  console.log('[Track Info]', {
+    title: track.title,
+    url: track.url,
+    source: track.source,
+    duration: track.duration,
+    extractor: track.extractor?.identifier,
+  });
   queue.metadata?.channel
     ?.send(`🎶 กำลังเล่น: **${track.title}** (\`${track.duration}\`)`)
     .catch(() => {});
 });
 
 player.events.on('error', (queue, error) => {
-  console.error(`[Music Queue Error] ${error.message}`);
+  console.error(`[Music Queue Error] ${error.message}\n${error.stack || ''}`);
 });
 
 player.events.on('playerError', (queue, error) => {
-  console.error(`[Music Player Error] ${error.message}`);
+  console.error(`[Music Player Error] ${error.message}\n${error.stack || ''}`);
   queue.metadata?.channel
     ?.send('❌ เกิดข้อผิดพลาดในการเล่นเพลงนี้ ข้ามไปเพลงถัดไป...')
     .catch(() => {});

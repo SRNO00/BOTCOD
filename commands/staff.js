@@ -619,7 +619,7 @@ export async function handleStaffTravelInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('cooldown')
-            .setLabel('คูลดาวน์ก่อนเดินทางครั้งต่อไป (วินาที, 0=ไม่มี)')
+            .setLabel('คูลดาวน์ (วินาที, 0=ไม่มี)')
             .setStyle(TextInputStyle.Short)
             .setValue('0')
             .setRequired(true)
