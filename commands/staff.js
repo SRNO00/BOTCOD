@@ -413,9 +413,107 @@ export async function handleStaffTravelInteraction(interaction) {
 
 
 // ============================================================================
-// รวมระบบหาของ (Forage Admin) ไว้ในไฟล์ staff.js โดยตรง
+// รวมระบบหาของ (Forage Admin) ไว้ในไฟล์ staff.js โดยตรง — เชื่อมกับคลังไอเทม (ShopItem)
 // ============================================================================
 const forageResetCdState = new Map();
+const FORAGE_PICKER_PAGE_SIZE = 25;
+const LEADING_EMOJI_RE = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})(?:\uFE0F|\u200D(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2}))*/u;
+
+function formatForageItem(emoji, name) {
+  const cleanName = (name || '').trim();
+  const cleanEmoji = (emoji || '').trim();
+  if (!cleanEmoji || cleanName.startsWith(cleanEmoji)) return cleanName;
+  if (LEADING_EMOJI_RE.test(cleanName) && (cleanEmoji === '📦' || cleanEmoji === '🎁')) {
+    return cleanName;
+  }
+  return `${cleanEmoji} ${cleanName}`;
+}
+
+function buildShopItemMaps(shopItems) {
+  const byId = new Map();
+  const byName = new Map();
+  for (const s of shopItems) {
+    byId.set(s._id.toString(), s);
+    byName.set((s.name || '').trim().toLowerCase(), s);
+  }
+  return { byId, byName };
+}
+
+function findLinkedShopItem(entry, shopById, shopByName) {
+  if (entry?.itemId) {
+    const byId = shopById.get(entry.itemId.toString());
+    if (byId) return byId;
+  }
+  const nameKey = (entry?.name || '').trim().toLowerCase();
+  return nameKey ? shopByName.get(nameKey) || null : null;
+}
+
+function findZoneItemForShop(zoneItems, shopItem) {
+  const shopIdStr = shopItem._id.toString();
+  const nameKey = (shopItem.name || '').trim().toLowerCase();
+  return zoneItems.find(
+    (i) =>
+      (i.itemId && i.itemId.toString() === shopIdStr) ||
+      (i.name || '').trim().toLowerCase() === nameKey
+  );
+}
+
+function findZoneItemIndexByToken(items, token) {
+  if (token.startsWith('idx_')) {
+    const i = parseInt(token.slice(4), 10);
+    return Number.isNaN(i) ? -1 : i;
+  }
+  return items.findIndex((item) => item._id && item._id.toString() === token);
+}
+
+function resolveZoneDisplay(entry, linked) {
+  const displayName = linked ? linked.name : entry.name;
+  const displayEmoji =
+    entry.emoji && entry.emoji !== '🎁' && entry.emoji !== '📦'
+      ? entry.emoji
+      : linked?.icon || entry.emoji || '🎁';
+  return formatForageItem(displayEmoji, displayName);
+}
+
+function buildForageRateModal({ customId, title, chance = 10, minQty = 1, maxQty = 1, emoji = '🎁' }) {
+  return new ModalBuilder()
+    .setCustomId(customId)
+    .setTitle(title.slice(0, 45))
+    .addComponents(
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('item_chance')
+          .setLabel('เรท / น้ำหนักการออก (เช่น 10 หรือ 0.5)')
+          .setStyle(TextInputStyle.Short)
+          .setValue(String(chance))
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('item_min')
+          .setLabel('จำนวนต่ำสุดต่อครั้ง')
+          .setStyle(TextInputStyle.Short)
+          .setValue(String(minQty))
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('item_max')
+          .setLabel('จำนวนสูงสุดต่อครั้ง')
+          .setStyle(TextInputStyle.Short)
+          .setValue(String(maxQty))
+          .setRequired(true)
+      ),
+      new ActionRowBuilder().addComponents(
+        new TextInputBuilder()
+          .setCustomId('item_emoji')
+          .setLabel('อิโมจิหน้าชื่อ (เว้นว่างใช้จากคลัง)')
+          .setStyle(TextInputStyle.Short)
+          .setValue(String(emoji || ''))
+          .setRequired(false)
+      )
+    );
+}
 
 export function buildStaffForageButton() {
   return new ButtonBuilder()
@@ -431,17 +529,48 @@ async function renderForageZoneDetail(guildId, channelId, mode = 'update', inter
     return mode === 'update' ? interaction.update(payload) : interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
   }
 
-  const totalWeight = zone.items.reduce((s, i) => s + i.chance, 0);
-  const itemLines = zone.items.length
-    ? zone.items
-        .sort((a, b) => b.chance - a.chance)
-        .map((i) => {
-          const actual = totalWeight > 0 ? ((i.chance / totalWeight) * 100).toFixed(2) : '0.00';
-          const qtyText = i.minQty === i.maxQty ? `×${i.minQty}` : `×${i.minQty}-${i.maxQty}`;
-          return `• ${i.emoji} **${i.name}** (${qtyText}) — ค่า: \`${i.chance}\` *(โอกาสจริง ${actual}%)*`;
-        })
-        .join('\n')
-    : '*ยังไม่มีไอเทมในห้องนี้*';
+  const shopItems = await ShopItem.find({ guildId });
+  const { byId: shopById, byName: shopByName } = buildShopItemMaps(shopItems);
+
+  const totalWeight = zone.items.reduce((s, i) => s + (Number(i.chance) || 0), 0);
+  const sortedItems = [...zone.items].sort((a, b) => (Number(b.chance) || 0) - (Number(a.chance) || 0));
+
+  let unlinkedCount = 0;
+  const linesArr = sortedItems.map((i) => {
+    const linked = findLinkedShopItem(i, shopById, shopByName);
+    if (!linked) unlinkedCount++;
+    const label = resolveZoneDisplay(i, linked);
+    const actual = totalWeight > 0 ? (((Number(i.chance) || 0) / totalWeight) * 100).toFixed(2) : '0.00';
+    const qtyText = i.minQty === i.maxQty ? `×${i.minQty}` : `×${i.minQty}-${i.maxQty}`;
+    const statusTag = linked ? '' : ' ⚠️ *(ไม่พบในคลังสตาฟ)*';
+    return `• **${label}** (${qtyText}) — ค่า: \`${i.chance}\` *(โอกาสจริง ${actual}%)*${statusTag}`;
+  });
+
+  const warnText = unlinkedCount > 0
+    ? `\n• ⚠️ มีไอเทม **${unlinkedCount}** ชิ้นที่ไม่พบในคลังสตาฟ *(ผู้เล่นจะไม่ได้ของชิ้นนั้นเข้ากระเป๋า)*`
+    : '';
+
+  const headerText =
+    `### 🎲 จัดการระบบหาของ — <#${channelId}>\n` +
+    `• **สถานะ:** ${zone.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'} *(เธรด/โพสต์เชื่อมกับห้องหลักอัตโนมัติ)*\n` +
+    `• **จำนวนต่อรอบ:** \`${zone.itemsPerRound}\` ชิ้น | **คูลดาวน์:** \`${zone.cooldownMinutes}\` นาที\n` +
+    `• **ผลรวมค่าเรททั้งหมด:** \`${totalWeight.toFixed(2)}\`${warnText}\n\n` +
+    `**รายการไอเทม (${zone.items.length} ชิ้น):**\n`;
+
+  let bodyLines = '*ยังไม่มีไอเทมในห้องนี้ — กดปุ่ม **➕ เพิ่มจากคลังสตาฟ** เพื่อเลือกของ*';
+  if (linesArr.length > 0) {
+    bodyLines = '';
+    let shownCount = 0;
+    for (const line of linesArr) {
+      const candidate = bodyLines ? `${bodyLines}\n${line}` : line;
+      if (headerText.length + candidate.length > 1900) break;
+      bodyLines = candidate;
+      shownCount++;
+    }
+    if (linesArr.length > shownCount) {
+      bodyLines += `\n*... และอีก ${linesArr.length - shownCount} ชิ้น (กด "✏️ แก้เรทของในห้อง" หรือ "🗑️ ลบไอเทม" เพื่อดูทั้งหมด)*`;
+    }
+  }
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -450,8 +579,13 @@ async function renderForageZoneDetail(guildId, channelId, mode = 'update', inter
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`staff_forage_item_add_btn:${channelId}`)
-      .setLabel('➕ เพิ่ม/แก้ไอเทม')
+      .setLabel('➕ เพิ่มจากคลังสตาฟ')
       .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`staff_forage_item_edit_menu:${channelId}`)
+      .setLabel('✏️ แก้เรทของในห้อง')
+      .setStyle(ButtonStyle.Primary)
+      .setDisabled(zone.items.length === 0),
     new ButtonBuilder()
       .setCustomId(`staff_forage_item_del_menu:${channelId}`)
       .setLabel('🗑️ ลบไอเทม')
@@ -475,17 +609,213 @@ async function renderForageZoneDetail(guildId, channelId, mode = 'update', inter
   );
 
   const payload = {
-    content:
-      `### 🎲 จัดการระบบหาของ — <#${channelId}>\n` +
-      `• **สถานะ:** ${zone.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'} *(เธรด/โพสต์เชื่อมกับห้องหลักอัตโนมัติ)*\n` +
-      `• **จำนวนต่อรอบ:** \`${zone.itemsPerRound}\` ชิ้น | **คูลดาวน์:** \`${zone.cooldownMinutes}\` นาที\n` +
-      `• **ผลรวมค่าเรททั้งหมด:** \`${totalWeight.toFixed(2)}\`\n\n` +
-      `**รายการไอเทม (${zone.items.length} ชิ้น):**\n${itemLines}`,
+    content: headerText + bodyLines,
     components: [row1, row2],
   };
 
   if (mode === 'update') return interaction.update(payload);
   return interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
+}
+
+async function renderForageShopPicker(guildId, channelId, page = 0, mode = 'update', interaction, searchQuery = '') {
+  const zone = await ForageZone.findOne({ guildId, channelId });
+  const zoneItems = zone?.items || [];
+  const allShopItems = await ShopItem.find({ guildId });
+
+  const q = (searchQuery || '').trim().toLowerCase();
+  const filtered = q
+    ? allShopItems.filter((it) => (it.name || '').toLowerCase().includes(q))
+    : allShopItems;
+
+  if (filtered.length === 0) {
+    const btns = [];
+    if (q) {
+      btns.push(
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_add_btn:${channelId}`)
+          .setLabel('🔄 แสดงทั้งหมด')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_search_btn:${channelId}`)
+          .setLabel('🔍 ค้นหาใหม่')
+          .setStyle(ButtonStyle.Primary)
+      );
+    }
+    btns.push(
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_open_zone:${channelId}`)
+        .setLabel('🔙 กลับหน้าจัดการห้อง')
+        .setStyle(ButtonStyle.Secondary)
+    );
+    const payload = {
+      content: q
+        ? `⚠️ ไม่พบไอเทมที่มีคำว่า **"${searchQuery}"** ในคลังสตาฟ`
+        : '⚠️ ยังไม่มีไอเทมในคลังสตาฟ กรุณากดปุ่ม **🆕 สร้างไอเท็มใหม่** ในแผงควบคุมสตาฟก่อน',
+      components: [new ActionRowBuilder().addComponents(btns)],
+    };
+    return mode === 'update'
+      ? interaction.update(payload)
+      : interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / FORAGE_PICKER_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const pageItems = q
+    ? filtered.slice(0, FORAGE_PICKER_PAGE_SIZE)
+    : filtered.slice(safePage * FORAGE_PICKER_PAGE_SIZE, (safePage + 1) * FORAGE_PICKER_PAGE_SIZE);
+
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(`staff_forage_item_pick_sel:${channelId}`)
+    .setPlaceholder(
+      q
+        ? `เลือกไอเทมจากผลการค้นหา (${pageItems.length} ชิ้น)...`
+        : `เลือกไอเทมจากคลังสตาฟ (หน้า ${safePage + 1}/${totalPages})...`
+    )
+    .addOptions(
+      pageItems.map((it) => {
+        const existing = findZoneItemForShop(zoneItems, it);
+        const label = `${existing ? '✅ ' : ''}${formatForageItem(it.icon, it.name)}`.slice(0, 100);
+        const qtyText = existing
+          ? (existing.minQty === existing.maxQty ? `×${existing.minQty}` : `×${existing.minQty}-${existing.maxQty}`)
+          : '';
+        const description = existing
+          ? `อยู่ในห้องนี้แล้ว | เรท ${existing.chance} | ${qtyText}`.slice(0, 100)
+          : `ซื้อ ${it.buyPrice} | ขาย ${it.sellPrice} | ${it.inShop ? 'วางขาย' : 'ซ่อนหน้าร้าน'}`.slice(0, 100);
+        return { label, description, value: it._id.toString() };
+      })
+    );
+
+  const navButtons = q
+    ? [
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_add_btn:${channelId}`)
+          .setLabel('🔄 ดูทั้งหมด')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_search_btn:${channelId}`)
+          .setLabel('🔍 ค้นหาใหม่')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_open_zone:${channelId}`)
+          .setLabel('🔙 กลับหน้าจัดการห้อง')
+          .setStyle(ButtonStyle.Secondary),
+      ]
+    : [
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_add_page:${channelId}:${safePage - 1}`)
+          .setLabel('◀️ ก่อนหน้า')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage <= 0),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_add_page:${channelId}:${safePage + 1}`)
+          .setLabel('ถัดไป ▶️')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(safePage >= totalPages - 1),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_search_btn:${channelId}`)
+          .setLabel('🔍 ค้นหาชื่อ')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_open_zone:${channelId}`)
+          .setLabel('🔙 กลับหน้าจัดการห้อง')
+          .setStyle(ButtonStyle.Secondary),
+      ];
+
+  const headerLine = q
+    ? `🔍 ผลการค้นหา **"${searchQuery}"** (พบ **${filtered.length}** ชิ้น${filtered.length > FORAGE_PICKER_PAGE_SIZE ? ' — แสดง 25 ชิ้นแรก โปรดพิมพ์คำค้นให้เจาะจงขึ้น' : ''})`
+    : `📄 หน้า **${safePage + 1}/${totalPages}** (ทั้งหมด **${filtered.length}** ชิ้น)`;
+
+  const payload = {
+    content:
+      `### 🔗 เลือกไอเทมจากคลังสตาฟ — <#${channelId}>\n` +
+      `${headerLine}\n` +
+      '*เลือกไอเทมที่ต้องการเพิ่มหรือแก้เรทในห้องนี้ (`✅` = มีอยู่ในห้องนี้แล้ว)*',
+    components: [
+      new ActionRowBuilder().addComponents(select),
+      new ActionRowBuilder().addComponents(navButtons),
+    ],
+  };
+
+  return mode === 'update'
+    ? interaction.update(payload)
+    : interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
+}
+
+async function renderForageZoneItemPicker(guildId, channelId, actionType, page = 0, mode = 'update', interaction) {
+  const zone = await ForageZone.findOne({ guildId, channelId });
+  if (!zone || !zone.items.length) {
+    const payload = {
+      content: '⚠️ ยังไม่มีไอเทมในห้องนี้',
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`staff_forage_open_zone:${channelId}`)
+            .setLabel('🔙 กลับหน้าจัดการห้อง')
+            .setStyle(ButtonStyle.Secondary)
+        ),
+      ],
+    };
+    return mode === 'update'
+      ? interaction.update(payload)
+      : interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
+  }
+
+  const shopItems = await ShopItem.find({ guildId });
+  const { byId: shopById, byName: shopByName } = buildShopItemMaps(shopItems);
+
+  const wrapped = zone.items
+    .map((item, origIdx) => ({ item, origIdx }))
+    .sort((a, b) => (Number(b.item.chance) || 0) - (Number(a.item.chance) || 0));
+
+  const totalPages = Math.max(1, Math.ceil(wrapped.length / FORAGE_PICKER_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), totalPages - 1);
+  const slice = wrapped.slice(safePage * FORAGE_PICKER_PAGE_SIZE, (safePage + 1) * FORAGE_PICKER_PAGE_SIZE);
+
+  const isDel = actionType === 'del';
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(isDel ? `staff_forage_item_del_sel:${channelId}` : `staff_forage_item_edit_sel:${channelId}`)
+    .setPlaceholder(isDel ? 'เลือกไอเทมที่ต้องการลบ...' : 'เลือกไอเทมที่ต้องการแก้ไขเรท...')
+    .addOptions(
+      slice.map(({ item, origIdx }) => {
+        const linked = findLinkedShopItem(item, shopById, shopByName);
+        const label = resolveZoneDisplay(item, linked).slice(0, 100);
+        const qtyText = item.minQty === item.maxQty ? `×${item.minQty}` : `×${item.minQty}-${item.maxQty}`;
+        const linkNote = linked ? 'เชื่อมคลังแล้ว' : '⚠️ ไม่พบในคลัง';
+        return {
+          label,
+          description: `เรท ${item.chance} | ${qtyText} | ${linkNote}`.slice(0, 100),
+          value: item._id ? item._id.toString() : `idx_${origIdx}`,
+        };
+      })
+    );
+
+  const navRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`staff_forage_item_${actionType}_page:${channelId}:${safePage - 1}`)
+      .setLabel('◀️ ก่อนหน้า')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage <= 0),
+    new ButtonBuilder()
+      .setCustomId(`staff_forage_item_${actionType}_page:${channelId}:${safePage + 1}`)
+      .setLabel('ถัดไป ▶️')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage >= totalPages - 1),
+    new ButtonBuilder()
+      .setCustomId(`staff_forage_open_zone:${channelId}`)
+      .setLabel('🔙 กลับหน้าจัดการห้อง')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  const payload = {
+    content: isDel
+      ? `🗑️ เลือกไอเทมที่ต้องการลบออกจากห้อง <#${channelId}> *(หน้า ${safePage + 1}/${totalPages})*:`
+      : `✏️ เลือกไอเทมที่ต้องการแก้เรท/จำนวนในห้อง <#${channelId}> *(หน้า ${safePage + 1}/${totalPages})*:`,
+    components: [new ActionRowBuilder().addComponents(select), navRow],
+  };
+
+  return mode === 'update'
+    ? interaction.update(payload)
+    : interaction.reply({ ...payload, flags: [MessageFlags.Ephemeral] });
 }
 
 export async function handleStaffForageInteraction(interaction) {
@@ -541,10 +871,17 @@ export async function handleStaffForageInteraction(interaction) {
     }
 
     await interaction.reply({
-      content: `### 🎲 จัดการระบบหาของ (ทั้งหมด ${zones.length} ห้อง)\n*เธรด/โพสต์ที่เปิดในห้องเหล่านี้จะเชื่อมกับห้องหลักและใช้คูลดาวน์ร่วมกันอัตโนมัติ*\n${preview}`,
+      content: `### 🎲 จัดการระบบหาของ (ทั้งหมด ${zones.length} ห้อง)\n*ไอเทมที่เพิ่มเชื่อมกับคลังสตาฟโดยตรง และเธรด/โพสต์ใช้คูลดาวน์ร่วมกับห้องหลัก*\n${preview}`,
       components,
       flags: [MessageFlags.Ephemeral],
     });
+    return true;
+  }
+
+  // กลับหน้าจัดการห้องเดิม
+  if (interaction.isButton() && customId.startsWith('staff_forage_open_zone:')) {
+    const channelId = customId.split(':')[1];
+    await renderForageZoneDetail(guildId, channelId, 'update', interaction);
     return true;
   }
 
@@ -639,62 +976,50 @@ export async function handleStaffForageInteraction(interaction) {
       { upsert: true, returnDocument: 'after' }
     );
 
+    const navRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_open_zone:${channelId}`)
+        .setLabel('📋 กลับหน้าจัดการห้องนี้')
+        .setStyle(ButtonStyle.Primary)
+    );
     await interaction.reply({
       content:
         `✅ อัปเดตการตั้งค่าห้อง <#${channelId}> แล้ว!\n` +
         `• สถานะ: **${zone.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิด'}**\n` +
         `• จำนวนต่อรอบ: **${zone.itemsPerRound} ชิ้น**\n` +
         `• คูลดาวน์: **${zone.cooldownMinutes} นาที**`,
+      components: [navRow],
       flags: [MessageFlags.Ephemeral],
     });
     return true;
   }
 
-  // เปิด Modal เพิ่ม/แก้ไขไอเทมในห้อง
+  // เปิดรายการเลือกไอเทมจากคลังสตาฟ (ShopItem)
   if (interaction.isButton() && customId.startsWith('staff_forage_item_add_btn:')) {
     const channelId = customId.split(':')[1];
+    await renderForageShopPicker(guildId, channelId, 0, 'update', interaction);
+    return true;
+  }
+
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_add_page:')) {
+    const [, channelId, pageStr] = customId.split(':');
+    await renderForageShopPicker(guildId, channelId, Math.max(0, parseInt(pageStr, 10) || 0), 'update', interaction);
+    return true;
+  }
+
+  // ค้นหาไอเทมจากคลังสตาฟด้วยชื่อ
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_search_btn:')) {
+    const channelId = customId.split(':')[1];
     const modal = new ModalBuilder()
-      .setCustomId(`staff_forage_modal_item:${channelId}`)
-      .setTitle('➕ เพิ่ม/แก้ไขไอเทมหาของ')
+      .setCustomId(`staff_forage_modal_search:${channelId}`)
+      .setTitle('🔍 ค้นหาไอเทมจากคลังสตาฟ')
       .addComponents(
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
-            .setCustomId('item_name')
-            .setLabel('ชื่อไอเทม (ถ้าซ้ำจะอัปเดตค่า)')
+            .setCustomId('keyword')
+            .setLabel('พิมพ์ชื่อไอเทมที่ต้องการค้นหา')
             .setStyle(TextInputStyle.Short)
-            .setPlaceholder('เช่น สมุนไพรแผดตะวัน')
-            .setRequired(true)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder()
-            .setCustomId('item_chance')
-            .setLabel('เรท / น้ำหนักการออก (เช่น 10 หรือ 0.5)')
-            .setStyle(TextInputStyle.Short)
-            .setValue('10')
-            .setRequired(true)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder()
-            .setCustomId('item_emoji')
-            .setLabel('อิโมจิหน้าชื่อของ (ไม่บังคับ)')
-            .setStyle(TextInputStyle.Short)
-            .setValue('🎁')
-            .setRequired(false)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder()
-            .setCustomId('item_min')
-            .setLabel('จำนวนต่ำสุดต่อครั้ง')
-            .setStyle(TextInputStyle.Short)
-            .setValue('1')
-            .setRequired(true)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder()
-            .setCustomId('item_max')
-            .setLabel('จำนวนสูงสุดต่อครั้ง')
-            .setStyle(TextInputStyle.Short)
-            .setValue('1')
+            .setPlaceholder('เช่น ใบไม้ หรือ หญ้า')
             .setRequired(true)
         )
       );
@@ -702,77 +1027,234 @@ export async function handleStaffForageInteraction(interaction) {
     return true;
   }
 
-  if (interaction.isModalSubmit() && customId.startsWith('staff_forage_modal_item:')) {
+  if (interaction.isModalSubmit() && customId.startsWith('staff_forage_modal_search:')) {
     const channelId = customId.split(':')[1];
-    const name = interaction.fields.getTextInputValue('item_name').trim();
-    const chance = Math.max(0.01, parseFloat(interaction.fields.getTextInputValue('item_chance')) || 1);
-    const emoji = (interaction.fields.getTextInputValue('item_emoji') || '').trim() || '🎁';
+    const keyword = interaction.fields.getTextInputValue('keyword').trim();
+    await renderForageShopPicker(guildId, channelId, 0, 'reply', interaction, keyword);
+    return true;
+  }
+
+  // เมื่อเลือกไอเทมจากคลังสตาฟ -> เปิด Modal กรอกเรท & จำนวน
+  if (interaction.isStringSelectMenu() && customId.startsWith('staff_forage_item_pick_sel:')) {
+    const channelId = customId.split(':')[1];
+    const shopItemId = interaction.values[0];
+    const shopItem = await ShopItem.findOne({ _id: shopItemId, guildId });
+    if (!shopItem) {
+      await interaction.reply({ content: '❌ ไม่พบไอเทมนี้ในคลังสตาฟแล้ว', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+
+    const zone = await ForageZone.findOne({ guildId, channelId });
+    const existing = zone ? findZoneItemForShop(zone.items, shopItem) : null;
+    const defaultEmoji = existing?.emoji || (LEADING_EMOJI_RE.test((shopItem.name || '').trim()) ? '' : (shopItem.icon || '🎁'));
+
+    const modal = buildForageRateModal({
+      customId: `staff_forage_modal_item:${channelId}:${shopItem._id}`,
+      title: `ตั้งค่าเรท: ${shopItem.name}`,
+      chance: existing?.chance ?? 10,
+      minQty: existing?.minQty ?? 1,
+      maxQty: existing?.maxQty ?? 1,
+      emoji: defaultEmoji,
+    });
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // บันทึกเรท & จำนวนของไอเทมที่เชื่อมกับคลังสตาฟ
+  if (interaction.isModalSubmit() && customId.startsWith('staff_forage_modal_item:')) {
+    const [, channelId, shopItemId] = customId.split(':');
+    const shopItem = await ShopItem.findOne({ _id: shopItemId, guildId });
+    if (!shopItem) {
+      await interaction.reply({ content: '❌ ไม่พบไอเทมนี้ในคลังสตาฟแล้ว (อาจถูกลบไปก่อนหน้า)', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+
+    const parsedChance = parseFloat(interaction.fields.getTextInputValue('item_chance').trim());
+    if (Number.isNaN(parsedChance) || parsedChance <= 0) {
+      await interaction.reply({ content: '❌ กรุณากรอกค่าเรทเป็นตัวเลขมากกว่า 0 (เช่น 10 หรือ 0.5)', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+    const chance = parsedChance;
     const minQty = Math.max(1, parseInt(interaction.fields.getTextInputValue('item_min'), 10) || 1);
     const maxQty = Math.max(minQty, parseInt(interaction.fields.getTextInputValue('item_max'), 10) || minQty);
+    const rawEmoji = (interaction.fields.getTextInputValue('item_emoji') || '').trim();
+    const emoji = rawEmoji || shopItem.icon || '🎁';
 
     let zone = await ForageZone.findOne({ guildId, channelId });
     if (!zone) zone = new ForageZone({ guildId, channelId, items: [] });
 
-    const existing = zone.items.find((i) => i.name.toLowerCase() === name.toLowerCase());
+    const existing = findZoneItemForShop(zone.items, shopItem);
     if (existing) {
-      existing.name = name;
+      existing.itemId = shopItem._id;
+      existing.name = shopItem.name;
       existing.chance = chance;
       existing.emoji = emoji;
       existing.minQty = minQty;
       existing.maxQty = maxQty;
     } else {
-      zone.items.push({ name, chance, emoji, minQty, maxQty });
+      zone.items.push({ itemId: shopItem._id, name: shopItem.name, chance, emoji, minQty, maxQty });
     }
     await zone.save();
 
-    const total = zone.items.reduce((s, i) => s + i.chance, 0);
+    const total = zone.items.reduce((s, i) => s + (Number(i.chance) || 0), 0);
+    const actual = total > 0 ? ((chance / total) * 100).toFixed(2) : '0.00';
+    const qtyText = minQty === maxQty ? `×${minQty}` : `×${minQty}-${maxQty}`;
+    const navRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_item_add_btn:${channelId}`)
+        .setLabel('➕ เลือกเพิ่ม/แก้ไอเทมอื่นต่อ')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_open_zone:${channelId}`)
+        .setLabel('📋 ดูรายการของในห้องนี้')
+        .setStyle(ButtonStyle.Primary)
+    );
+
     await interaction.reply({
       content:
-        `✅ ${existing ? 'อัปเดต' : 'เพิ่ม'}ไอเทม ${emoji} **${name}** (${chance}%) ในห้อง <#${channelId}> เรียบร้อย!\n` +
-        `📊 ผลรวมค่าเรทปัจจุบัน: **${total.toFixed(2)}**`,
+        `✅ ${existing ? 'อัปเดต' : 'เพิ่ม'}ไอเทม **${formatForageItem(emoji, shopItem.name)}** (${qtyText}) ในห้อง <#${channelId}> เรียบร้อย!\n` +
+        `📊 เรท: \`${chance}\` *(โอกาสจริง ${actual}%)* | ผลรวมค่าเรทปัจจุบัน: **${total.toFixed(2)}**`,
+      components: [navRow],
       flags: [MessageFlags.Ephemeral],
     });
     return true;
   }
 
-  // เลือกลบไอเทมออกจากห้อง
-  if (interaction.isButton() && customId.startsWith('staff_forage_item_del_menu:')) {
+  // เลือกแก้เรทของที่มีอยู่ในห้องแล้ว (รองรับแบ่งหน้า)
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_edit_menu:')) {
     const channelId = customId.split(':')[1];
+    await renderForageZoneItemPicker(guildId, channelId, 'edit', 0, 'update', interaction);
+    return true;
+  }
+
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_edit_page:')) {
+    const [, channelId, pageStr] = customId.split(':');
+    await renderForageZoneItemPicker(guildId, channelId, 'edit', Math.max(0, parseInt(pageStr, 10) || 0), 'update', interaction);
+    return true;
+  }
+
+  if (interaction.isStringSelectMenu() && customId.startsWith('staff_forage_item_edit_sel:')) {
+    const channelId = customId.split(':')[1];
+    const token = interaction.values[0];
     const zone = await ForageZone.findOne({ guildId, channelId });
     if (!zone || !zone.items.length) {
-      await interaction.reply({ content: '⚠️ ไม่มีไอเทมให้ลบในห้องนี้', flags: [MessageFlags.Ephemeral] });
+      await interaction.reply({ content: '⚠️ ไม่พบไอเทมนี้แล้ว', flags: [MessageFlags.Ephemeral] });
       return true;
     }
-    const select = new StringSelectMenuBuilder()
-      .setCustomId(`staff_forage_item_del_sel:${channelId}`)
-      .setPlaceholder('เลือกไอเทมที่ต้องการลบ...')
-      .addOptions(
-        zone.items.slice(0, 25).map((i, idx) => ({
-          label: `${i.emoji} ${i.name}`.slice(0, 100),
-          description: `เรท ${i.chance} | จำนวน ${i.minQty}-${i.maxQty}`.slice(0, 100),
-          value: String(idx),
-        }))
-      );
-    await interaction.update({
-      content: `🗑️ เลือกไอเทมที่ต้องการลบออกจากห้อง <#${channelId}>:`,
-      components: [new ActionRowBuilder().addComponents(select)],
+    const idx = findZoneItemIndexByToken(zone.items, token);
+    if (idx < 0 || idx >= zone.items.length) {
+      await interaction.reply({ content: '⚠️ ไม่พบไอเทมนี้แล้ว', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+    const entry = zone.items[idx];
+    const shopItems = await ShopItem.find({ guildId });
+    const { byId: shopById, byName: shopByName } = buildShopItemMaps(shopItems);
+    const linked = findLinkedShopItem(entry, shopById, shopByName);
+    const displayName = linked ? linked.name : entry.name;
+    const rawEmoji = entry.emoji || linked?.icon || '🎁';
+    const defaultEmoji = (LEADING_EMOJI_RE.test((displayName || '').trim()) && (rawEmoji === '📦' || rawEmoji === '🎁'))
+      ? ''
+      : rawEmoji;
+
+    const modal = buildForageRateModal({
+      customId: linked
+        ? `staff_forage_modal_item:${channelId}:${linked._id}`
+        : `staff_forage_modal_legacy:${channelId}:${token}`,
+      title: `แก้ไขเรท: ${displayName}`,
+      chance: entry.chance ?? 10,
+      minQty: entry.minQty ?? 1,
+      maxQty: entry.maxQty ?? 1,
+      emoji: defaultEmoji,
     });
+    await interaction.showModal(modal);
+    return true;
+  }
+
+  // กรณีแก้เรทของรายการเก่าที่ยังไม่พบในคลังสตาฟ
+  if (interaction.isModalSubmit() && customId.startsWith('staff_forage_modal_legacy:')) {
+    const [, channelId, token] = customId.split(':');
+    const parsedChance = parseFloat(interaction.fields.getTextInputValue('item_chance').trim());
+    if (Number.isNaN(parsedChance) || parsedChance <= 0) {
+      await interaction.reply({ content: '❌ กรุณากรอกค่าเรทเป็นตัวเลขมากกว่า 0 (เช่น 10 หรือ 0.5)', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+    const zone = await ForageZone.findOne({ guildId, channelId });
+    const idx = zone ? findZoneItemIndexByToken(zone.items, token) : -1;
+    if (!zone || idx < 0 || idx >= zone.items.length) {
+      await interaction.reply({ content: '⚠️ ไม่พบไอเทมนี้แล้ว', flags: [MessageFlags.Ephemeral] });
+      return true;
+    }
+
+    const entry = zone.items[idx];
+    entry.chance = parsedChance;
+    entry.minQty = Math.max(1, parseInt(interaction.fields.getTextInputValue('item_min'), 10) || 1);
+    entry.maxQty = Math.max(entry.minQty, parseInt(interaction.fields.getTextInputValue('item_max'), 10) || entry.minQty);
+    entry.emoji = (interaction.fields.getTextInputValue('item_emoji') || '').trim() || entry.emoji || '🎁';
+    await zone.save();
+
+    const total = zone.items.reduce((s, i) => s + (Number(i.chance) || 0), 0);
+    const actual = total > 0 ? ((entry.chance / total) * 100).toFixed(2) : '0.00';
+    const qtyText = entry.minQty === entry.maxQty ? `×${entry.minQty}` : `×${entry.minQty}-${entry.maxQty}`;
+    const navRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_open_zone:${channelId}`)
+        .setLabel('📋 กลับหน้าจัดการห้องนี้')
+        .setStyle(ButtonStyle.Primary)
+    );
+
+    await interaction.reply({
+      content:
+        `✅ อัปเดตเรท **${formatForageItem(entry.emoji, entry.name)}** (${qtyText}) ในห้อง <#${channelId}> แล้ว\n` +
+        `📊 เรท: \`${entry.chance}\` *(โอกาสจริง ${actual}%)* | ⚠️ *รายการนี้ยังไม่พบในคลังสตาฟ กรุณาลบแล้วเพิ่มใหม่จากคลังเพื่อให้ของเข้ากระเป๋าผู้เล่น*`,
+      components: [navRow],
+      flags: [MessageFlags.Ephemeral],
+    });
+    return true;
+  }
+
+  // เลือกลบไอเทมออกจากห้อง (รองรับแบ่งหน้า)
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_del_menu:')) {
+    const channelId = customId.split(':')[1];
+    await renderForageZoneItemPicker(guildId, channelId, 'del', 0, 'update', interaction);
+    return true;
+  }
+
+  if (interaction.isButton() && customId.startsWith('staff_forage_item_del_page:')) {
+    const [, channelId, pageStr] = customId.split(':');
+    await renderForageZoneItemPicker(guildId, channelId, 'del', Math.max(0, parseInt(pageStr, 10) || 0), 'update', interaction);
     return true;
   }
 
   if (interaction.isStringSelectMenu() && customId.startsWith('staff_forage_item_del_sel:')) {
     const channelId = customId.split(':')[1];
-    const idx = parseInt(interaction.values[0], 10);
+    const token = interaction.values[0];
     const zone = await ForageZone.findOne({ guildId, channelId });
-    if (!zone || isNaN(idx) || idx < 0 || idx >= zone.items.length) {
+    const idx = zone ? findZoneItemIndexByToken(zone.items, token) : -1;
+    if (!zone || idx < 0 || idx >= zone.items.length) {
       await interaction.update({ content: '⚠️ ไม่พบไอเทมนี้แล้ว', components: [] });
       return true;
     }
     const [removed] = zone.items.splice(idx, 1);
     await zone.save();
+
+    const btns = [
+      new ButtonBuilder()
+        .setCustomId(`staff_forage_open_zone:${channelId}`)
+        .setLabel('📋 กลับหน้าจัดการห้องนี้')
+        .setStyle(ButtonStyle.Primary),
+    ];
+    if (zone.items.length > 0) {
+      btns.unshift(
+        new ButtonBuilder()
+          .setCustomId(`staff_forage_item_del_menu:${channelId}`)
+          .setLabel('🗑️ ลบไอเทมอื่นต่อ')
+          .setStyle(ButtonStyle.Danger)
+      );
+    }
+
     await interaction.update({
-      content: `🗑️ ลบไอเทม ${removed.emoji} **${removed.name}** ออกจากห้อง <#${channelId}> เรียบร้อยแล้ว!`,
-      components: [],
+      content: `🗑️ ลบไอเทม **${formatForageItem(removed.emoji, removed.name)}** ออกจากห้อง <#${channelId}> เรียบร้อยแล้ว!`,
+      components: [new ActionRowBuilder().addComponents(btns)],
     });
     return true;
   }
@@ -874,7 +1356,6 @@ export async function handleStaffForageInteraction(interaction) {
 
   return false;
 }
-
 
 const ITEMS_PER_PAGE = 10;
 const VIEW_PER_PAGE = 10;
@@ -1715,7 +2196,25 @@ export async function handleStaffInteraction(interaction) {
       const stock = isNaN(rawStock) || rawStock < -1 ? -1 : rawStock;
       const inShop = buyPrice > 0 && (stock === -1 || stock > 0);
       if (mode === 'create') { await ShopItem.create({ guildId, name, icon: '📦', description, buyPrice, sellPrice, stock, inShop }); return interaction.reply({ content: `✅ สร้างไอเท็ม **${name}** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] }); }
-      if (mode === 'edit') { await ShopItem.findByIdAndUpdate(param1, { $set: { name, icon: '📦', description, buyPrice, sellPrice, stock, inShop } }); return interaction.reply({ content: `✅ อัปเดตไอเท็ม **${name}** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] }); }
+      if (mode === 'edit') {
+        const oldItem = await ShopItem.findById(param1);
+        await ShopItem.findByIdAndUpdate(param1, { $set: { name, icon: '📦', description, buyPrice, sellPrice, stock, inShop } });
+        if (oldItem && oldItem.name !== name) {
+          const oldKey = (oldItem.name || '').trim().toLowerCase();
+          const zonesToSync = await ForageZone.find({ guildId });
+          for (const z of zonesToSync) {
+            let changed = false;
+            for (const zi of z.items) {
+              if ((zi.itemId && zi.itemId.toString() === param1) || (zi.name || '').trim().toLowerCase() === oldKey) {
+                zi.name = name;
+                changed = true;
+              }
+            }
+            if (changed) await z.save();
+          }
+        }
+        return interaction.reply({ content: `✅ อัปเดตไอเท็ม **${name}** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] });
+      }
     }
     if (category === 'inv') {
       const qty = parseInt(interaction.fields.getTextInputValue('qty_input'), 10);
