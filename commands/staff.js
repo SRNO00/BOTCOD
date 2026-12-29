@@ -39,6 +39,12 @@ import { ForageZone, ForageCooldown } from '../models/ForageZone.js';
 // รวมระบบภารกิจ (Mission Admin), เดินทาง (Travel Admin) และหาของ (Forage Admin)
 // ============================================================================
 
+function getCancelFee(mission) {
+  const fee = Number(mission?.cancelFee);
+  if (!Number.isFinite(fee) || fee <= 0) return 0;
+  return Math.floor(fee);
+}
+
 export function buildStaffMissionButtonRow() {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
@@ -61,12 +67,13 @@ export async function handleStaffMissionInteraction(interaction) {
 
   if (interaction.isStringSelectMenu() && customId === 'staff_mission_pick_manage') {
     const missionId = interaction.values[0];
-    const m = await Mission.findById(missionId);
+    const m = await Mission.findById(missionId).lean();
     if (!m) {
       await interaction.update({ content: '❌ ไม่พบภารกิจนี้แล้ว', components: [] });
       return true;
     }
 
+    const cancelFee = getCancelFee(m);
     const receiverText = m.receiverUserId
       ? `<@${m.receiverUserId}>`
       : m.receiverRoleId
@@ -82,6 +89,7 @@ export async function handleStaffMissionInteraction(interaction) {
     );
 
     const row2 = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`staff_mission_cancel_fee:${m._id}`).setLabel('💸 ตั้งค่าปรับยกเลิก').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`staff_mission_toggle:${m._id}`).setLabel(m.enabled ? '🔴 ปิดภารกิจชั่วคราว' : '🟢 เปิดภารกิจ').setStyle(m.enabled ? ButtonStyle.Danger : ButtonStyle.Success),
       new ButtonBuilder().setCustomId(`staff_mission_delete:${m._id}`).setLabel('🗑️ ลบภารกิจถาวร').setStyle(ButtonStyle.Danger)
     );
@@ -93,6 +101,7 @@ export async function handleStaffMissionInteraction(interaction) {
         `• **ต้องส่ง:** **${m.requiredItemName}** × \`${m.requiredQty}\`\n` +
         `• **เงินรางวัล:** ${currencyIcon} \`${m.rewardMoney.toLocaleString()}\` ${currencyName}\n` +
         `• **โควต้าต่อตัวละคร:** \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/ตัวละคร`}\`\n` +
+        `• **ค่าปรับยกเลิก:** ${cancelFee > 0 ? `${currencyIcon} \`${cancelFee.toLocaleString()}\` ${currencyName}` : '`0` (ยกเลิกฟรี)'}\n` +
         `• **ผู้รับของ:** ${receiverText}\n` +
         `• **ยศที่รับได้:** ${m.allowedRoleId ? `<@&${m.allowedRoleId}>` : 'ทุกคน'}\n` +
         `• **ยศรางวัล:** ${m.rewardRoleId ? `<@&${m.rewardRoleId}>` : 'ไม่มี'}`,
@@ -139,9 +148,13 @@ export async function handleStaffMissionInteraction(interaction) {
 
   if (interaction.isButton()) {
     if (customId === 'staff_mission_menu') {
-      const missions = await Mission.find({ guildId }).sort({ createdAt: -1 });
+      const missions = await Mission.find({ guildId }).sort({ createdAt: -1 }).lean();
       const preview = missions.length
-        ? missions.slice(0, 15).map((m, i) => `**${i + 1}.** ${m.enabled ? '🟢' : '🔴'} **${m.title}** — ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า: \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/คน`}\``).join('\n')
+        ? missions.slice(0, 15).map((m, i) => {
+            const fee = getCancelFee(m);
+            const feeTag = fee > 0 ? `\`${fee.toLocaleString()}\`` : '`ฟรี`';
+            return `**${i + 1}.** ${m.enabled ? '🟢' : '🔴'} **${m.title}** — ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า: \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/คน`}\` | ค่ายกเลิก: ${feeTag}`;
+          }).join('\n')
         : '*ยังไม่มีภารกิจในระบบ กดปุ่ม **➕ สร้างภารกิจใหม่** เพื่อเริ่มต้น*';
 
       const row = new ActionRowBuilder().addComponents(
@@ -193,6 +206,28 @@ export async function handleStaffMissionInteraction(interaction) {
       return true;
     }
 
+    if (customId.startsWith('staff_mission_cancel_fee:')) {
+      const m = await Mission.findById(customId.split(':')[1]).lean();
+      if (!m) { await interaction.reply({ content: '❌ ไม่พบภารกิจนี้แล้ว', flags: [MessageFlags.Ephemeral] }); return true; }
+      const currentFee = getCancelFee(m);
+      const modal = new ModalBuilder()
+        .setCustomId(`staff_modal:mission:cancel_fee:${m._id}`)
+        .setTitle(`💸 ค่าปรับยกเลิก: ${m.title}`.slice(0, 45))
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('m_cancel_fee')
+              .setLabel('ค่าปรับยกเลิก (ตัวเลข, 0 = ยกเลิกฟรี)')
+              .setStyle(TextInputStyle.Short)
+              .setValue(String(currentFee))
+              .setPlaceholder('เช่น 0, 50, 200')
+              .setRequired(true)
+          )
+        );
+      await interaction.showModal(modal);
+      return true;
+    }
+
     if (customId.startsWith('staff_mission_set_recv_user:')) {
       const missionId = customId.split(':')[1];
       await interaction.update({ content: '👤 **เลือกสตาฟ/ผู้เล่นที่จะได้รับของภารกิจเข้ากระเป๋า:**', components: [new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId(`staff_mission_recv_user_sel:${missionId}`).setPlaceholder('เลือกผู้รับของภารกิจ...').setMinValues(1).setMaxValues(1))] });
@@ -231,6 +266,28 @@ export async function handleStaffMissionInteraction(interaction) {
 
   if (isMissionModal) {
     const [, , mode, param1] = customId.split(':');
+
+    if (mode === 'cancel_fee') {
+      const rawFeeStr = interaction.fields.getTextInputValue('m_cancel_fee').trim();
+      const cancelFee = /^\d+$/.test(rawFeeStr) ? parseInt(rawFeeStr, 10) : NaN;
+      if (!Number.isSafeInteger(cancelFee) || cancelFee < 0) {
+        await interaction.reply({ content: '❌ กรุณากรอกค่าปรับเป็นตัวเลขจำนวนเต็ม 0 ขึ้นไป', flags: [MessageFlags.Ephemeral] });
+        return true;
+      }
+      const m = await Mission.findByIdAndUpdate(
+        param1,
+        { $set: { cancelFee } },
+        { returnDocument: 'after', strict: false }
+      ).lean();
+      await interaction.reply({
+        content: m
+          ? `✅ ตั้งค่าปรับยกเลิกของภารกิจ **${m.title}** เป็น ${cancelFee > 0 ? `${currencyIcon} \`${cancelFee.toLocaleString()}\` ${currencyName}` : '**ฟรี (0)**'} เรียบร้อยแล้ว!`
+          : '❌ ไม่พบภารกิจนี้แล้ว',
+        flags: [MessageFlags.Ephemeral],
+      });
+      return true;
+    }
+
     const title = interaction.fields.getTextInputValue('m_title').trim();
     const requiredItemName = interaction.fields.getTextInputValue('m_item').trim();
     const requiredQty = Math.max(1, parseInt(interaction.fields.getTextInputValue('m_qty'), 10) || 1);
