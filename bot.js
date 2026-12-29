@@ -14,13 +14,7 @@ import {
 import mongoose from 'mongoose';
 import { Player } from 'discord-player';
 import { DefaultExtractors } from '@discord-player/extractor';
-import ffmpegStatic from 'ffmpeg-static';
 import { generateDependencyReport } from '@discordjs/voice';
-
-// บังคับให้ discord-player ใช้ ffmpeg จาก ffmpeg-static
-if (ffmpegStatic) {
-  process.env.FFMPEG_PATH = ffmpegStatic;
-}
 
 import setupCommand, { handleSetupInteraction } from './commands/setup.js';
 import charCommand, { handleCharInteraction, getActiveCharacter } from './commands/char.js';
@@ -38,7 +32,7 @@ import payrollCommand, { handlePayrollInteraction, runAutomatedPayrollAndTax } f
 import menuCommand, { handlePlayerMenuInteraction } from './commands/menu.js';
 import dailyCommand, { handleDailyInteraction } from './commands/daily.js';
 import musicCommand from './commands/music.js';
-import { forageCommand, forageAdminCommand } from './commands/forage.js';
+import { forageCommand } from './commands/forage.js';
 import { missionCommand, handleMissionInteraction } from './commands/mission.js';
 import timerCommand from './commands/timer.js';
 import travelCommand, { handleTravelInteraction } from './commands/travel.js';
@@ -56,13 +50,13 @@ const client = new Client({
   ],
 });
 
-// ตั้งค่าตัวเล่นเพลง (บังคับ skipFFmpeg: false ให้ใช้ FFmpeg แปลงเสียงเสมอ)
+// ตั้งค่าตัวเล่นเพลง (ใช้ ffmpeg จากระบบ Linux โดยตรง)
 export const player = new Player(client, {
   skipFFmpeg: false,
 });
 
 console.log('--- VOICE REPORT ---\n' + generateDependencyReport());
-console.log('FFMPEG_PATH:', process.env.FFMPEG_PATH || 'NOT FOUND');
+console.log('FFMPEG_PATH:', process.env.FFMPEG_PATH || 'SYSTEM (ffmpeg)');
 
 player.events.on('debug', (queue, message) => {
   console.log(`[Music Debug] ${message}`);
@@ -126,7 +120,6 @@ commands.set(menuCommand.data.name, menuCommand);
 commands.set(dailyCommand.data.name, dailyCommand);
 commands.set(musicCommand.data.name, musicCommand);
 commands.set(forageCommand.data.name, forageCommand);
-commands.set(forageAdminCommand.data.name, forageAdminCommand);
 commands.set(missionCommand.data.name, missionCommand);
 commands.set(timerCommand.data.name, timerCommand);
 commands.set(travelCommand.data.name, travelCommand);

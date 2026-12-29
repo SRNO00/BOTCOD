@@ -13,6 +13,10 @@ import CharacterWallet from '../models/CharacterWallet.js';
 import { getActiveCharacter } from './char.js';
 import { TravelLocation, TravelSettings } from '../models/TravelLocation.js';
 
+function normalizeGroup(group) {
+  return String(group || '').trim().toLowerCase();
+}
+
 async function buildTravelPanel(interaction) {
   const guildId = interaction.guild.id;
   const config = await GuildConfig.findOne({ guildId });
@@ -22,8 +26,11 @@ async function buildTravelPanel(interaction) {
   const locations = await TravelLocation.find({ guildId }).sort({ group: 1, name: 1 });
   const openLocations = locations.filter((l) => l.isOpen);
 
+  // ดึงข้อมูลสมาชิกแบบล่าสุดเพื่อป้องกัน cache เก่า
+  const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => interaction.member);
+
   // หาว่าตอนนี้ผู้เล่นมียศสถานที่ไหนอยู่บ้าง
-  const currentLocs = locations.filter((l) => interaction.member.roles.cache.has(l.roleId));
+  const currentLocs = locations.filter((l) => member.roles.cache.has(String(l.roleId)));
   const currentText = currentLocs.length
     ? currentLocs.map((l) => `${l.icon} **${l.name}** *(${l.group})*`).join(', ')
     : '*ยังไม่ได้ประจำอยู่ในพื้นที่ใด*';
@@ -31,7 +38,7 @@ async function buildTravelPanel(interaction) {
   const listText = openLocations.length
     ? openLocations
         .map((l) => {
-          const isHere = interaction.member.roles.cache.has(l.roleId);
+          const isHere = member.roles.cache.has(String(l.roleId));
           const costText = l.cost > 0 ? `${currencyIcon} \`${l.cost.toLocaleString()}\` ${currencyName}` : 'ฟรี';
           const cdText = l.cooldownSec > 0 ? ` | ⏳ คูลดาวน์ \`${l.cooldownSec}\` วิ` : '';
           return `• ${l.icon} **${l.name}** [${l.group}]${isHere ? ' *(อยู่ที่นี่)*' : ''} — ${costText}${cdText}\n  > ${l.description}`;
@@ -97,10 +104,15 @@ export async function handleTravelInteraction(interaction) {
     return true;
   }
 
-  const member = interaction.member;
+  // ดึงสมาชิกแบบสดจาก API (force: true) ป้องกัน cache ยศเก่าค้าง
+  const member = await interaction.guild.members
+    .fetch({ user: userId, force: true })
+    .catch(() => interaction.member);
+
+  const destRoleId = String(dest.roleId);
 
   // เช็กว่าอยู่ที่ปลายทางนี้อยู่แล้วหรือไม่
-  if (member.roles.cache.has(dest.roleId)) {
+  if (member.roles.cache.has(destRoleId)) {
     await interaction.reply({
       content: `📍 คุณอยู่ที่ **${dest.icon} ${dest.name}** อยู่แล้วครับ`,
       flags: [MessageFlags.Ephemeral],
@@ -151,22 +163,32 @@ export async function handleTravelInteraction(interaction) {
     );
   }
 
-  // ค้นหายศอื่นในกลุ่มเดียวกันที่ผู้เล่นถืออยู่ เพื่อนำออก
-  const sameGroupLocs = await TravelLocation.find({ guildId, group: dest.group });
-  const rolesToRemove = sameGroupLocs
-    .filter((l) => l.roleId !== dest.roleId && member.roles.cache.has(l.roleId))
-    .map((l) => l.roleId);
+  // ค้นหายศอื่นในกลุ่มเดียวกัน (เปรียบเทียบแบบ trim และไม่สนตัวพิมพ์เล็ก/ใหญ่)
+  const targetGroupNorm = normalizeGroup(dest.group);
+  const allLocations = await TravelLocation.find({ guildId });
+  const sameGroupLocs = allLocations.filter(
+    (l) => normalizeGroup(l.group) === targetGroupNorm && String(l.roleId) !== destRoleId
+  );
+
+  // เอา roleId ที่ผู้เล่นถืออยู่จริง (ไม่ซ้ำ) และถอดออกทุกยศในกลุ่มเดียวกัน
+  const rolesToRemove = [...new Set(
+    sameGroupLocs
+      .map((l) => String(l.roleId))
+      .filter((rId) => member.roles.cache.has(rId))
+  )];
 
   const removedNames = sameGroupLocs
-    .filter((l) => rolesToRemove.includes(l.roleId))
+    .filter((l) => rolesToRemove.includes(String(l.roleId)))
     .map((l) => `${l.icon} ${l.name}`);
 
   try {
-    if (rolesToRemove.length > 0) {
-      await member.roles.remove(rolesToRemove, `เดินทางไปยัง ${dest.name}`);
+    // ถอดยศเก่าทีละยศเพื่อให้แน่ใจว่าถอดออกครบและเห็น error ชัดเจน
+    for (const rId of rolesToRemove) {
+      await member.roles.remove(rId, `เดินทางไปยัง ${dest.name}`);
     }
-    await member.roles.add(dest.roleId, `เดินทางไปยัง ${dest.name}`);
+    await member.roles.add(destRoleId, `เดินทางไปยัง ${dest.name}`);
   } catch (err) {
+    console.error('[Travel Role Swap Error]', err);
     await interaction.reply({
       content:
         '❌ บอทไม่สามารถเปลี่ยนยศให้ได้ (กรุณาแจ้งสตาฟตรวจสอบว่ายศของบอทอยู่สูงกว่ายศสถานที่และมีสิทธิ์จัดการยศ)',
