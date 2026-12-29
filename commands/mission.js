@@ -23,8 +23,9 @@ function escapeRegex(str) {
 
 function getCompletedCount(prog) {
   if (!prog) return 0;
-  if (typeof prog.completedCount === 'number' && prog.completedCount > 0) {
-    return prog.completedCount;
+  const count = Number(prog.completedCount);
+  if (Number.isFinite(count) && count > 0) {
+    return Math.floor(count);
   }
   // รองรับข้อมูลเก่าที่เคยส่งมอบสำเร็จก่อนเพิ่มฟิลด์ completedCount
   return prog.status === 'completed' ? 1 : 0;
@@ -61,7 +62,7 @@ async function buildPlayerMissionPanel(interaction) {
   if (!activeChar) return null;
 
   const allMissions = await Mission.find({ guildId, enabled: true }).sort({ createdAt: 1 });
-  const myProgress = await MissionProgress.find({ guildId, characterId: activeChar._id });
+  const myProgress = await MissionProgress.find({ guildId, characterId: activeChar._id }).lean();
   const progressMap = new Map(myProgress.map((p) => [p.missionId.toString(), p]));
 
   const visibleMissions = allMissions.filter((m) => {
@@ -234,7 +235,7 @@ export async function handleMissionInteraction(interaction) {
       guildId,
       characterId: activeChar._id,
       missionId: mission._id,
-    });
+    }).lean();
     const doneCount = getCompletedCount(exists);
 
     if (exists?.status === 'accepted') {
@@ -254,8 +255,8 @@ export async function handleMissionInteraction(interaction) {
       const reopened = await MissionProgress.findOneAndUpdate(
         { _id: exists._id, status: { $ne: 'accepted' } },
         { $set: { status: 'accepted', completedCount: doneCount } },
-        { new: true }
-      );
+        { returnDocument: 'after', strict: false }
+      ).lean();
       if (!reopened) {
         return interaction.reply({
           content: '🟡 คุณรับภารกิจนี้ไว้อยู่แล้ว',
@@ -264,7 +265,7 @@ export async function handleMissionInteraction(interaction) {
       }
     } else {
       try {
-        await MissionProgress.create({
+        const created = await MissionProgress.create({
           guildId,
           characterId: activeChar._id,
           userId,
@@ -272,6 +273,11 @@ export async function handleMissionInteraction(interaction) {
           status: 'accepted',
           completedCount: 0,
         });
+        await MissionProgress.updateOne(
+          { _id: created._id },
+          { $set: { completedCount: 0 } },
+          { strict: false }
+        );
       } catch (err) {
         if (err?.code === 11000) {
           return interaction.reply({
@@ -299,7 +305,7 @@ export async function handleMissionInteraction(interaction) {
       characterId: activeChar._id,
       missionId: mission._id,
       status: 'accepted',
-    });
+    }).lean();
     if (!prog) {
       return interaction.reply({ content: '⚠️ คุณยังไม่ได้รับภารกิจนี้', flags: [MessageFlags.Ephemeral] });
     }
@@ -346,8 +352,8 @@ export async function handleMissionInteraction(interaction) {
           completedCount: newDoneCount,
         },
       },
-      { new: true }
-    );
+      { returnDocument: 'after', strict: false }
+    ).lean();
     if (!claimed) {
       return interaction.reply({
         content: '⚠️ ภารกิจนี้ถูกส่งมอบไปแล้วหรือกำลังดำเนินการอยู่',
