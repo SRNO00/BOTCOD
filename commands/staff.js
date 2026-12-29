@@ -477,7 +477,7 @@ async function renderForageZoneDetail(guildId, channelId, mode = 'update', inter
   const payload = {
     content:
       `### 🎲 จัดการระบบหาของ — <#${channelId}>\n` +
-      `• **สถานะ:** ${zone.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'}\n` +
+      `• **สถานะ:** ${zone.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'} *(เธรด/โพสต์เชื่อมกับห้องหลักอัตโนมัติ)*\n` +
       `• **จำนวนต่อรอบ:** \`${zone.itemsPerRound}\` ชิ้น | **คูลดาวน์:** \`${zone.cooldownMinutes}\` นาที\n` +
       `• **ผลรวมค่าเรททั้งหมด:** \`${totalWeight.toFixed(2)}\`\n\n` +
       `**รายการไอเทม (${zone.items.length} ชิ้น):**\n${itemLines}`,
@@ -541,7 +541,7 @@ export async function handleStaffForageInteraction(interaction) {
     }
 
     await interaction.reply({
-      content: `### 🎲 จัดการระบบหาของ (ทั้งหมด ${zones.length} ห้อง)\n${preview}`,
+      content: `### 🎲 จัดการระบบหาของ (ทั้งหมด ${zones.length} ห้อง)\n*เธรด/โพสต์ที่เปิดในห้องเหล่านี้จะเชื่อมกับห้องหลักและใช้คูลดาวน์ร่วมกันอัตโนมัติ*\n${preview}`,
       components,
       flags: [MessageFlags.Ephemeral],
     });
@@ -553,24 +553,31 @@ export async function handleStaffForageInteraction(interaction) {
     const chRow = new ActionRowBuilder().addComponents(
       new ChannelSelectMenuBuilder()
         .setCustomId('staff_forage_channel_selected')
-        .setPlaceholder('เลือกห้องแชทที่ต้องการตั้งค่าระบบหาของ...')
-        .setChannelTypes(ChannelType.GuildText)
+        .setPlaceholder('เลือกห้องแชท / ฟอรัม / ประกาศสำหรับหาของ...')
+        .setChannelTypes(
+          ChannelType.GuildText,
+          ChannelType.GuildForum,
+          ChannelType.GuildAnnouncement
+        )
         .setMinValues(1)
         .setMaxValues(1)
     );
     await interaction.update({
-      content: '📍 เลือกห้องแชทที่ต้องการเปิด/ตั้งค่าระบบหาของ:',
+      content: '📍 เลือกห้องหลักที่ต้องการเปิด/ตั้งค่าระบบหาของ *(เธรด/โพสต์ในห้องนั้นจะเชื่อมให้อัตโนมัติ)*:',
       components: [chRow],
     });
     return true;
   }
 
   if (interaction.isChannelSelectMenu() && customId === 'staff_forage_channel_selected') {
-    const channelId = interaction.values[0];
+    const selectedCh = interaction.channels?.first() || interaction.guild.channels.cache.get(interaction.values[0]);
+    const channelId = selectedCh?.isThread?.() && selectedCh.parentId
+      ? selectedCh.parentId
+      : interaction.values[0];
     await ForageZone.findOneAndUpdate(
       { guildId, channelId },
       { $setOnInsert: { guildId, channelId, items: [], itemsPerRound: 5, cooldownMinutes: 60, enabled: true } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     await renderForageZoneDetail(guildId, channelId, 'update', interaction);
     return true;
@@ -629,7 +636,7 @@ export async function handleStaffForageInteraction(interaction) {
     const zone = await ForageZone.findOneAndUpdate(
       { guildId, channelId },
       { $set: { itemsPerRound, cooldownMinutes, enabled }, $setOnInsert: { guildId, channelId } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     await interaction.reply({
@@ -661,7 +668,7 @@ export async function handleStaffForageInteraction(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId('item_chance')
-            .setLabel('เปอร์เซ็นต์ / น้ำหนักการออก (เช่น 10 หรือ 0.5)')
+            .setLabel('เรท / น้ำหนักการออก (เช่น 10 หรือ 0.5)')
             .setStyle(TextInputStyle.Short)
             .setValue('10')
             .setRequired(true)
@@ -801,20 +808,27 @@ export async function handleStaffForageInteraction(interaction) {
     const chRow = new ActionRowBuilder().addComponents(
       new ChannelSelectMenuBuilder()
         .setCustomId('staff_forage_reset_cd_pick_ch')
-        .setPlaceholder('เลือกห้องที่ต้องการล้างคูลดาวน์...')
-        .setChannelTypes(ChannelType.GuildText)
+        .setPlaceholder('เลือกห้องหลักที่ต้องการล้างคูลดาวน์...')
+        .setChannelTypes(
+          ChannelType.GuildText,
+          ChannelType.GuildForum,
+          ChannelType.GuildAnnouncement
+        )
         .setMinValues(1)
         .setMaxValues(1)
     );
     await interaction.update({
-      content: '🧹 เลือกห้องที่ต้องการล้างคูลดาวน์หาของให้ผู้เล่น:',
+      content: '🧹 เลือกห้องหลักที่ต้องการล้างคูลดาวน์หาของให้ผู้เล่น *(มีผลกับทุกเธรดในห้องนั้น)*:',
       components: [chRow],
     });
     return true;
   }
 
   if (interaction.isChannelSelectMenu() && customId === 'staff_forage_reset_cd_pick_ch') {
-    const channelId = interaction.values[0];
+    const selectedCh = interaction.channels?.first() || interaction.guild.channels.cache.get(interaction.values[0]);
+    const channelId = selectedCh?.isThread?.() && selectedCh.parentId
+      ? selectedCh.parentId
+      : interaction.values[0];
     forageResetCdState.set(interaction.user.id, channelId);
     const userRow = new ActionRowBuilder().addComponents(
       new UserSelectMenuBuilder()

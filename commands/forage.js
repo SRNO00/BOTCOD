@@ -1,6 +1,7 @@
 import {
   SlashCommandBuilder,
   EmbedBuilder,
+  MessageFlags,
 } from 'discord.js';
 import { ForageZone, ForageCooldown } from '../models/ForageZone.js';
 import { getActiveCharacter } from './char.js';
@@ -30,17 +31,31 @@ export const forageCommand = {
     .setDescription('สุ่มค้นหาของในห้องนี้ตามอัตราการออกที่สตาฟกำหนด'),
 
   async execute(interaction) {
-    await interaction.deferReply();
+    // ตั้งค่าให้เห็นผลลัพธ์และข้อความแจ้งเตือนเฉพาะคนที่กดใช้คำสั่งเท่านั้น
+    await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+
+    if (!interaction.guild || !interaction.channel) {
+      return interaction.editReply({
+        content: '⚠️ คำสั่งนี้ใช้ได้เฉพาะในเซิร์ฟเวอร์เท่านั้น',
+      });
+    }
 
     const guildId = interaction.guild.id;
-    const channelId = interaction.channel.id;
+    const currentChannel = interaction.channel;
+    const isThread = Boolean(currentChannel.isThread?.());
+    // ถ้ากดใช้ในเธรดหรือโพสต์ฟอรัม ให้ใช้ ID ของห้องหลักแทน
+    const channelId = isThread && currentChannel.parentId
+      ? currentChannel.parentId
+      : currentChannel.id;
     const userId = interaction.user.id;
 
-    // 1. ตรวจสอบว่าช่องนี้ตั้งค่าระบบหาของไว้ไหม
+    // 1. ตรวจสอบว่าช่องนี้ (หรือห้องหลักของเธรด) ตั้งค่าระบบหาของไว้ไหม
     const zone = await ForageZone.findOne({ guildId, channelId });
     if (!zone || !zone.enabled) {
       return interaction.editReply({
-        content: '⚠️ ห้องนี้ยังไม่เปิดให้หาของ',
+        content: isThread && channelId !== currentChannel.id
+          ? `⚠️ ห้องนี้ยังไม่เปิดให้หาของ *(เช็กจากห้องหลัก <#${channelId}>)*`
+          : '⚠️ ห้องนี้ยังไม่เปิดให้หาของ',
       });
     }
 
@@ -58,7 +73,7 @@ export const forageCommand = {
       });
     }
 
-    // 3. เช็กคูลดาวน์
+    // 3. เช็กคูลดาวน์ (นับรวมระหว่างห้องหลักกับทุกเธรดในห้องนั้น)
     const now = new Date();
     const cooldown = await ForageCooldown.findOne({ guildId, channelId, userId });
     if (cooldown && cooldown.nextAvailableAt > now) {
@@ -87,6 +102,12 @@ export const forageCommand = {
       }
     }
 
+    if (!rollsLog.length) {
+      return interaction.editReply({
+        content: '⚠️ ไม่สามารถสุ่มไอเทมได้ กรุณาให้สตาฟตรวจสอบค่าเรทไอเทมในห้องนี้',
+      });
+    }
+
     // 5. บันทึกคูลดาวน์รอบถัดไป
     const nextTime = new Date(now.getTime() + zone.cooldownMinutes * 60 * 1000);
     await ForageCooldown.findOneAndUpdate(
@@ -100,12 +121,15 @@ export const forageCommand = {
       .join('\n');
 
     const nextTs = Math.floor(nextTime.getTime() / 1000);
+    const locationText = isThread && channelId !== currentChannel.id
+      ? `<#${currentChannel.id}> *(เชื่อมกับห้องหลัก <#${channelId}>)*`
+      : `<#${channelId}>`;
 
     const embed = new EmbedBuilder()
       .setTitle(`🎲 ผลการหาของ — ${activeChar.name}`)
       .setColor(0xf59e0b)
       .setDescription(
-        `📍 ช่อง: <#${channelId}> (สุ่มได้ **${zone.itemsPerRound}** ชิ้น/รอบ)\n\n` +
+        `📍 ช่อง: ${locationText} (สุ่มได้ **${zone.itemsPerRound}** ชิ้น/รอบ)\n\n` +
           `**ลำดับที่ออก:**\n${rollsLog.map((r, idx) => `\`#${idx + 1}\` ${r}`).join('\n')}\n\n` +
           `**สรุปของที่ได้รับ:**\n${summary}\n\n` +
           `⏰ รอบถัดไป: <t:${nextTs}:R>`
