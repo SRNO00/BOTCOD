@@ -10,23 +10,135 @@ import {
   MessageFlags,
 } from 'discord.js';
 import GuildConfig from '../models/GuildConfig.js';
-import { getActiveCharacter } from './char.js';
-import { buildPetPanel } from './pet.js';
-import { buildDiceContainer } from './dice.js';
+import charCommand, { getActiveCharacter } from './char.js';
+import profileCommand from './profile.js';
+import walletCommand, { buildMoneyPanel } from './wallet.js';
+import bagCommand from './bag.js';
+import shopCommand from './shop.js';
+import gambleCommand from './gamble.js';
+import phoneCommand from './phone.js';
+import diceCommand, { buildDiceContainer } from './dice.js';
+import lotteryCommand from './lottery.js';
+import petCommand, { buildPetPanel } from './pet.js';
+import payrollCommand from './payroll_tax.js';
+import dailyCommand from './daily.js';
+import { forageCommand } from './forage.js';
+import { missionCommand } from './mission.js';
+import timerCommand from './timer.js';
+import travelCommand from './travel.js';
+
+const MENU_COMMAND_NAME = 'เมนูผู้เล่น';
+
+// ดึงชื่อ/คำอธิบาย/คำสั่งย่อยของ Slash Command แบบอัตโนมัติ (กันพิมพ์ชื่อคำสั่งผิด)
+function getCommandMeta(cmd, fallbackName = '') {
+  try {
+    if (cmd?.data?.toJSON) {
+      const json = cmd.data.toJSON();
+      return {
+        name: json.name || fallbackName,
+        description: json.description || '',
+        options: Array.isArray(json.options) ? json.options : [],
+      };
+    }
+  } catch {
+    // ข้ามหากแปลง JSON ไม่สำเร็จ
+  }
+  return {
+    name: cmd?.data?.name || fallbackName,
+    description: cmd?.data?.description || '',
+    options: [],
+  };
+}
+
+function formatCommandLine(cmd, fallbackName, fallbackDesc = '') {
+  const meta = getCommandMeta(cmd, fallbackName);
+  const desc = meta.description || fallbackDesc;
+  const subcmds = meta.options.filter((opt) => opt.type === 1);
+  const subNote = subcmds.length
+    ? ` *(ย่อย: ${subcmds.map((s) => `\`${s.name}\``).join(', ')})*`
+    : '';
+  return `• \`/${meta.name}\`${desc ? ` — ${desc}` : ''}${subNote}`;
+}
+
+function buildCommandHelpContent(cmd, fallbackName, icon, title) {
+  const meta = getCommandMeta(cmd, fallbackName);
+  const subcmds = meta.options.filter((opt) => opt.type === 1);
+  const groups = meta.options.filter((opt) => opt.type === 2);
+  const params = meta.options.filter((opt) => opt.type !== 1 && opt.type !== 2);
+
+  let body = `### ${icon} ${title} (\`/${meta.name}\`)\n`;
+  if (meta.description) body += `${meta.description}\n\n`;
+
+  if (subcmds.length || groups.length) {
+    body += '**คำสั่งย่อยที่ใช้ได้:**\n';
+    const lines = [];
+    for (const s of subcmds) {
+      const sOpts = (s.options || [])
+        .map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`))
+        .join(' ');
+      lines.push(`• \`/${meta.name} ${s.name}${sOpts ? ` ${sOpts}` : ''}\` — ${s.description || ''}`);
+    }
+    for (const g of groups) {
+      for (const s of g.options || []) {
+        const sOpts = (s.options || [])
+          .map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`))
+          .join(' ');
+        lines.push(`• \`/${meta.name} ${g.name} ${s.name}${sOpts ? ` ${sOpts}` : ''}\` — ${s.description || ''}`);
+      }
+    }
+    body += lines.join('\n');
+  } else if (params.length) {
+    const usageOpts = params
+      .map((o) => (o.required ? `<${o.name}>` : `[${o.name}]`))
+      .join(' ');
+    body += `**วิธีใช้งาน:** พิมพ์ \`/${meta.name} ${usageOpts}\`\n\n`;
+    body += params
+      .map((o) => `• \`${o.name}\` (${o.required ? 'จำเป็น' : 'ไม่บังคับ'}) — ${o.description || ''}`)
+      .join('\n');
+  } else {
+    body += `พิมพ์คำสั่ง \`/${meta.name}\` ในห้องแชทเพื่อเริ่มใช้งานได้เลยครับ`;
+  }
+
+  return body.slice(0, 3900);
+}
+
+// รันคำสั่งจากปุ่มอย่างปลอดภัย (กันกรณีคำสั่งนั้นต้องรับ option จาก Slash Command)
+async function runCommandSafely(interaction, cmd, fallbackName) {
+  const cmdName = getCommandMeta(cmd, fallbackName).name;
+  if (!cmd || typeof cmd.execute !== 'function') {
+    return interaction.reply({
+      content: `💡 กรุณาพิมพ์คำสั่ง \`/${cmdName}\` เพื่อใช้งานระบบนี้ครับ`,
+      flags: [MessageFlags.Ephemeral],
+    });
+  }
+  try {
+    return await cmd.execute(interaction);
+  } catch (err) {
+    console.error(`[Menu Button -> /${cmdName}]`, err);
+    const payload = {
+      content: `💡 ปุ่มลัดเปิด \`/${cmdName}\` ไม่สำเร็จ กรุณาพิมพ์คำสั่ง \`/${cmdName}\` โดยตรงแทนครับ`,
+      flags: [MessageFlags.Ephemeral],
+    };
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply(payload).catch(() => {});
+    }
+    return interaction.reply(payload).catch(() => {});
+  }
+}
 
 // สร้าง UI แผงรวมปุ่มคำสั่งผู้เล่น (ใช้ได้ทั้งแบบส่วนตัวและปักหมุดสาธารณะ)
 export function buildPlayerMenuContainer(guildName = 'Crossroads Of Destiny') {
   const container = new ContainerBuilder().setAccentColor(0x3b82f6);
 
   const headerText =
-    `### 🧭 ศูนย์รวมเมนูผู้เล่น — ${guildName}\n` +
-    `กดปุ่มด้านล่างเพื่อเปิดใช้งานระบบต่างๆ ของตัวละครได้ทันที *(ข้อความจะแสดงให้เห็นเฉพาะคุณคนเดียว)*\n\n` +
-    `• **🎭 ตัวละคร & โปรไฟล์:** ลงทะเบียน สลับตัวละคร เช็กกระเป๋าเงิน และนาฬิกาโรล\n` +
-    `• **🐾 สัตว์เลี้ยงคู่ใจ:** รับเลี้ยง เปลี่ยนชื่อ และลูบหัวน้องรับเลขเด็ดวันละ 1 ครั้ง\n` +
-    `• **🎟️ หวย & เงินเดือน:** ซื้อหวย ตรวจรางวัล และกดรับเงินเดือนตามรอบโรล\n` +
-    `• **🎲 ทอยเต๋า & ร้านค้า:** ทอยเต๋า 1d20 ด่วน หรือดูคู่มือคำสั่งทั้งหมด`;
+    `### 🏛️ ศูนย์รวมเมนูผู้เล่น — ${guildName}\n` +
+    `กดปุ่มด้านล่างเพื่อเปิดใช้งานระบบต่างๆ ได้ทันที *(ข้อความจะแสดงให้เห็นเฉพาะคุณคนเดียว)*\n\n` +
+    `• **ตัวละคร & การเงิน:** จัดการตัวละคร โปรไฟล์ กระเป๋าเงิน/โอนเงิน และกระเป๋าไอเทม\n` +
+    `• **โลกโรลเพลย์ & ภารกิจ:** เดินทางย้ายพื้นที่ หาของประจำห้อง *(อิงห้องที่กดปุ่ม)* กระดานภารกิจ และภารกิจรายวัน\n` +
+    `• **ร้านค้า & กิจกรรม:** ร้านค้า สัตว์เลี้ยง เงินเดือน และโทรศัพท์\n` +
+    `• **เสี่ยงดวง & เครื่องมือ:** หวย เกมพนัน ทอยเต๋า 1d20 วิธีใช้จับเวลา และรายการคำสั่ง \`/\` ทั้งหมด`;
 
-  // แถวปุ่มที่ 1: ตัวละคร, โปรไฟล์, สัตว์เลี้ยง
+  // แถวที่ 1: ตัวละคร & การเงิน (4 ปุ่ม)
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('hub_btn_char')
@@ -37,32 +149,80 @@ export function buildPlayerMenuContainer(guildName = 'Crossroads Of Destiny') {
       .setLabel('🪪 โปรไฟล์')
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId('hub_btn_pet')
-      .setLabel('🐾 สัตว์เลี้ยง')
+      .setCustomId('hub_btn_wallet')
+      .setLabel('💰 เงิน/โอนเงิน')
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_bag')
+      .setLabel('🎒 กระเป๋า')
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  // แถวที่ 2: โลกโรลเพลย์ & ภารกิจ (4 ปุ่ม)
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('hub_btn_travel')
+      .setLabel('🧭 เดินทาง')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_forage')
+      .setLabel('🌿 หาของ')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_mission')
+      .setLabel('📜 กระดานภารกิจ')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_daily')
+      .setLabel('📅 ภารกิจรายวัน')
       .setStyle(ButtonStyle.Success)
   );
 
-  // แถวปุ่มที่ 2: หวย, เงินเดือน, ทอยเต๋า 1d20
-  const row2 = new ActionRowBuilder().addComponents(
+  // แถวที่ 3: ร้านค้า & กิจกรรมประจำวัน (4 ปุ่ม)
+  const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId('hub_btn_lottery')
-      .setLabel('🎟️ ระบบหวย')
+      .setCustomId('hub_btn_shop')
+      .setLabel('🛒 ร้านค้า')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_pet')
+      .setLabel('🐾 สัตว์เลี้ยง')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId('hub_btn_salary')
       .setLabel('💵 เงินเดือน')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
-      .setCustomId('hub_btn_dice')
-      .setLabel('🎲 ทอยเต๋า 1d20')
+      .setCustomId('hub_btn_phone')
+      .setLabel('📱 โทรศัพท์')
       .setStyle(ButtonStyle.Secondary)
   );
 
-  // แถวปุ่มที่ 3: คู่มือคำสั่งทั้งหมด
-  const row3 = new ActionRowBuilder().addComponents(
+  // แถวที่ 4: เสี่ยงดวง & เครื่องมือช่วยโรลเพลย์ (4 ปุ่ม)
+  const row4 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('hub_btn_lottery')
+      .setLabel('🎟️ ระบบหวย')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_gamble')
+      .setLabel('🎰 เกมพนัน')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_dice')
+      .setLabel('🎲 ทอยเต๋า 1d20')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('hub_btn_timer')
+      .setLabel('⏱️ จับเวลา')
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  // แถวที่ 5: คู่มือคำสั่งทั้งหมด (1 ปุ่ม)
+  const row5 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('hub_btn_guide')
-      .setLabel('📖 ดูรายการคำสั่ง (/) ทั้งหมดสำหรับผู้เล่น')
+      .setLabel('📖 คู่มือคำสั่ง (/) ทั้งหมด')
       .setStyle(ButtonStyle.Secondary)
   );
 
@@ -71,7 +231,9 @@ export function buildPlayerMenuContainer(guildName = 'Crossroads Of Destiny') {
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small))
     .addActionRowComponents(row1)
     .addActionRowComponents(row2)
-    .addActionRowComponents(row3);
+    .addActionRowComponents(row3)
+    .addActionRowComponents(row4)
+    .addActionRowComponents(row5);
 }
 
 // จัดการเมื่อผู้เล่นกดปุ่มในแผงเมนูผู้เล่น
@@ -102,26 +264,38 @@ export async function handlePlayerMenuInteraction(interaction) {
 
   const btnId = interaction.customId;
 
-  // 1. ปุ่มคู่มือคำสั่งทั้งหมด (กดได้แม้ยังไม่มีตัวละคร)
+  // --- กลุ่มปุ่มที่ไม่จำเป็นต้องมีตัวละครอนุมัติก่อน ---
+
+  // 1. คู่มือคำสั่ง Slash Command (/) ทั้งหมด (ดึงชื่อจริงจากโค้ดทุกคำสั่งอัตโนมัติ)
   if (btnId === 'hub_btn_guide') {
+    const guideText = (
+      `### 📖 คู่มือคำสั่ง Slash Command (/) ทั้งหมดสำหรับผู้เล่น\n\n` +
+      `**1. ตัวละคร & การเงิน**\n` +
+      `${formatCommandLine(charCommand, 'ตัวละคร', 'ลงทะเบียน แก้ไข หรือสลับตัวละครหลัก')}\n` +
+      `${formatCommandLine(profileCommand, 'โปรไฟล์', 'เช็กข้อมูลตัวละคร ยอดเงิน และเวลาโรลเพลย์')}\n` +
+      `${formatCommandLine(walletCommand, 'โอนเงิน', 'ดูยอดเงินและโอนเงินให้ตัวละครอื่น')}\n` +
+      `${formatCommandLine(bagCommand, 'กระเป๋า', 'เปิดดูและใช้งานไอเทมในกระเป๋า')}\n` +
+      `${formatCommandLine(payrollCommand, 'เงินเดือน', 'ตรวจสอบรอบและรับเงินเดือนตามเวลาโรล')}\n\n` +
+      `**2. โลกโรลเพลย์ & ภารกิจ**\n` +
+      `${formatCommandLine(travelCommand, 'เดินทาง', 'เดินทางไปยังพื้นที่อื่น')}\n` +
+      `${formatCommandLine(forageCommand, 'หาของ', 'สุ่มค้นหาของในห้องหรือเธรดที่ตั้งค่าไว้')}\n` +
+      `${formatCommandLine(missionCommand, 'ภารกิจ', 'เปิดกระดานภารกิจและส่งของรับรางวัล')}\n` +
+      `${formatCommandLine(dailyCommand, 'ภารกิจรายวัน', 'ทำภารกิจรายวันและสะสมแต้มเด็กดี')}\n\n` +
+      `**3. ร้านค้า & กิจกรรม**\n` +
+      `${formatCommandLine(shopCommand, 'ร้านค้า', 'เลือกซื้อและขายไอเทมภายในเซิร์ฟเวอร์')}\n` +
+      `${formatCommandLine(petCommand, 'สัตว์เลี้ยง', 'รับเลี้ยง ตั้งชื่อ และลูบหัวรับเลขเด็ด')}\n` +
+      `${formatCommandLine(phoneCommand, 'โทรศัพท์', 'เปิดเมนูโทรศัพท์ในโลกโรลเพลย์')}\n` +
+      `${formatCommandLine(lotteryCommand, 'หวย', 'ซื้อเลขเด็ด 2 ตัว ตรวจใบหวย และดูผลรางวัล')}\n` +
+      `${formatCommandLine(gambleCommand, 'พนัน', 'เปิดเมนูเกมพนัน')}\n\n` +
+      `**4. เครื่องมือช่วยโรลเพลย์**\n` +
+      `${formatCommandLine(diceCommand, 'ทอยเต๋า', 'ทอยลูกเต๋า (รองรับ 1d20, 2d6+3, 1d100 ฯลฯ)')}\n` +
+      `${formatCommandLine(timerCommand, 'จับเวลา', 'ตั้งตัวจับเวลา')}\n` +
+      `• \`/${MENU_COMMAND_NAME}\` — เปิดแผงปุ่มลัดนี้ขึ้นมาใช้งานได้ทุกที่`
+    ).slice(0, 3900);
+
     const guideContainer = new ContainerBuilder()
       .setAccentColor(0x0ea5e9)
-      .addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(
-          `### 📖 คู่มือคำสั่ง Slash Command (/) สำหรับผู้เล่น\n` +
-            `**1. ระบบตัวละครและการเงิน**\n` +
-            `• \`/ตัวละคร\` — ลงทะเบียนตัวละครใหม่ แก้ไขข้อมูล หรือสลับตัวละครหลัก\n` +
-            `• \`/โปรไฟล์\` — เช็กข้อมูลตัวละคร ยอดเงินคงเหลือ และเวลาในโลกโรลเพลย์\n` +
-            `• \`/โอนเงิน\` — โอนเงินให้ตัวละครอื่น\n` +
-            `• \`/เงินเดือน\` — ตรวจสอบรอบและกดรับเงินเดือนตามเวลาโรล\n\n` +
-            `**2. กิจกรรมและโรลเพลย์**\n` +
-            `• \`/สัตว์เลี้ยง\` — รับเลี้ยงสัตว์ ตั้งชื่อ และลูบหัววันละ 1 ครั้งเพื่อลุ้นเลขเด็ด\n` +
-            `• \`/หวย\` — ซื้อเลขเด็ด 2 ตัว ตรวจใบหวย และดูผลรางวัลประจำงวด\n` +
-            `• \`/ร้านค้า\` — เลือกซื้อไอเทมต่างๆ ภายในเซิร์ฟเวอร์\n` +
-            `• \`/ทอยเต๋า\` — ทอยลูกเต๋าโรลเพลย์ (รองรับ \`1d20\`, \`2d6+3\`, \`1d100\` ฯลฯ)\n` +
-            `• \`/เมนูผู้เล่น\` — เปิดแผงปุ่มลัดนี้ขึ้นมาใช้งานได้ทุกที่`
-        )
-      );
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(guideText));
 
     return interaction.reply({
       components: [guideContainer],
@@ -129,7 +303,22 @@ export async function handlePlayerMenuInteraction(interaction) {
     });
   }
 
-  // 2. ปุ่มทอยเต๋า 1d20 ด่วน
+  // 2. วิธีใช้คำสั่งจับเวลา
+  if (btnId === 'hub_btn_timer') {
+    const timerContainer = new ContainerBuilder()
+      .setAccentColor(0xf59e0b)
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          buildCommandHelpContent(timerCommand, 'จับเวลา', '⏱️', 'วิธีใช้ระบบจับเวลา')
+        )
+      );
+    return interaction.reply({
+      components: [timerContainer],
+      flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+    });
+  }
+
+  // 3. ปุ่มทอยเต๋า 1d20 ด่วน
   if (btnId === 'hub_btn_dice') {
     const displayName = interaction.member?.displayName || interaction.user.username;
     const diceContainer = buildDiceContainer(
@@ -143,14 +332,17 @@ export async function handlePlayerMenuInteraction(interaction) {
     });
   }
 
-  // 3. ปุ่มเปิดแผงตัวละคร (เรียก execute ของ commands/char.js โดยตรง)
+  // 4. ปุ่มเปิดแผงตัวละคร
   if (btnId === 'hub_btn_char') {
-    const charCmd = interaction.client.commands?.get('ตัวละคร');
-    if (charCmd) return charCmd.execute(interaction);
-    return interaction.reply({ content: '💡 กรุณาพิมพ์คำสั่ง `/ตัวละคร` เพื่อจัดการตัวละครของคุณ', flags: [MessageFlags.Ephemeral] });
+    return runCommandSafely(interaction, charCommand, 'ตัวละคร');
   }
 
-  // ตรวจสอบว่ามีตัวละครที่อนุมัติแล้วหรือยังสำหรับปุ่มระบบที่เหลือ
+  // 5. ปุ่มเดินทาง (ใช้ดูจุดหมายและเดินทางฟรีได้แม้ยังไม่มีตัวละคร)
+  if (btnId === 'hub_btn_travel') {
+    return runCommandSafely(interaction, travelCommand, 'เดินทาง');
+  }
+
+  // --- ตรวจสอบตัวละครที่อนุมัติแล้วสำหรับปุ่มระบบที่เหลือ ---
   const activeChar = await getActiveCharacter(guildId, userId, interaction.member);
   if (!activeChar) {
     return interaction.reply({
@@ -159,7 +351,51 @@ export async function handlePlayerMenuInteraction(interaction) {
     });
   }
 
-  // 4. ปุ่มเปิดสัตว์เลี้ยง
+  // 6. โปรไฟล์
+  if (btnId === 'hub_btn_profile') {
+    return runCommandSafely(interaction, profileCommand, 'โปรไฟล์');
+  }
+
+  // 7. เงิน / โอนเงิน
+  if (btnId === 'hub_btn_wallet') {
+    try {
+      const moneyContainer = await buildMoneyPanel(interaction);
+      return await interaction.reply({
+        components: [moneyContainer],
+        flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
+      });
+    } catch (err) {
+      console.error('[Menu Button -> buildMoneyPanel]', err);
+      return runCommandSafely(interaction, walletCommand, 'โอนเงิน');
+    }
+  }
+
+  // 8. กระเป๋าไอเทม
+  if (btnId === 'hub_btn_bag') {
+    return runCommandSafely(interaction, bagCommand, 'กระเป๋า');
+  }
+
+  // 9. หาของ (ค้นหาในห้องหรือเธรดที่กดปุ่มนี้)
+  if (btnId === 'hub_btn_forage') {
+    return runCommandSafely(interaction, forageCommand, 'หาของ');
+  }
+
+  // 10. กระดานภารกิจ
+  if (btnId === 'hub_btn_mission') {
+    return runCommandSafely(interaction, missionCommand, 'ภารกิจ');
+  }
+
+  // 11. ภารกิจรายวัน & แต้มเด็กดี
+  if (btnId === 'hub_btn_daily') {
+    return runCommandSafely(interaction, dailyCommand, 'ภารกิจรายวัน');
+  }
+
+  // 12. ร้านค้า
+  if (btnId === 'hub_btn_shop') {
+    return runCommandSafely(interaction, shopCommand, 'ร้านค้า');
+  }
+
+  // 13. สัตว์เลี้ยง
   if (btnId === 'hub_btn_pet') {
     const petContainer = await buildPetPanel(interaction, activeChar);
     return interaction.reply({
@@ -168,31 +404,30 @@ export async function handlePlayerMenuInteraction(interaction) {
     });
   }
 
-  // 5. ปุ่มเปิดโปรไฟล์ (เรียก execute ของ commands/profile.js)
-  if (btnId === 'hub_btn_profile') {
-    const profileCmd = interaction.client.commands?.get('โปรไฟล์');
-    if (profileCmd) return profileCmd.execute(interaction);
-    return interaction.reply({ content: '💡 กรุณาพิมพ์คำสั่ง `/โปรไฟล์` เพื่อดูข้อมูลตัวละคร', flags: [MessageFlags.Ephemeral] });
-  }
-
-  // 6. ปุ่มเปิดระบบหวย (เรียก execute ของ commands/lottery.js)
-  if (btnId === 'hub_btn_lottery') {
-    const lotteryCmd = interaction.client.commands?.get('หวย');
-    if (lotteryCmd) return lotteryCmd.execute(interaction);
-    return interaction.reply({ content: '💡 กรุณาพิมพ์คำสั่ง `/หวย` เพื่อเปิดหน้าต่างหวย', flags: [MessageFlags.Ephemeral] });
-  }
-
-  // 7. ปุ่มรับเงินเดือน (เรียก execute ของ commands/salary.js)
+  // 14. เงินเดือน
   if (btnId === 'hub_btn_salary') {
-    const salaryCmd = interaction.client.commands?.get('เงินเดือน');
-    if (salaryCmd) return salaryCmd.execute(interaction);
-    return interaction.reply({ content: '💡 กรุณาพิมพ์คำสั่ง `/เงินเดือน` เพื่อตรวจสอบและรับเงินเดือน', flags: [MessageFlags.Ephemeral] });
+    return runCommandSafely(interaction, payrollCommand, 'เงินเดือน');
+  }
+
+  // 15. โทรศัพท์
+  if (btnId === 'hub_btn_phone') {
+    return runCommandSafely(interaction, phoneCommand, 'โทรศัพท์');
+  }
+
+  // 16. ระบบหวย
+  if (btnId === 'hub_btn_lottery') {
+    return runCommandSafely(interaction, lotteryCommand, 'หวย');
+  }
+
+  // 17. เกมพนัน
+  if (btnId === 'hub_btn_gamble') {
+    return runCommandSafely(interaction, gambleCommand, 'พนัน');
   }
 }
 
 export default {
   data: new SlashCommandBuilder()
-    .setName('เมนูผู้เล่น')
+    .setName(MENU_COMMAND_NAME)
     .setDescription('เปิดแผงปุ่มลัดรวมคำสั่งทั้งหมดสำหรับผู้เล่น')
     .addBooleanOption((opt) =>
       opt
