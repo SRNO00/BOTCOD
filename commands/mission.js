@@ -21,6 +21,44 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const MEMBER_FETCH_COOLDOWN_MS = 5 * 60 * 1000;
+const MEMBER_FETCH_ERROR_BACKOFF_MS = 15 * 1000;
+const lastGuildFetchAt = new Map();
+const inflightGuildFetch = new Map();
+
+async function ensureGuildMembersCached(guild) {
+  const lastAt = lastGuildFetchAt.get(guild.id) || 0;
+  if (Date.now() - lastAt < MEMBER_FETCH_COOLDOWN_MS && guild.members.cache.size > 0) {
+    return guild.members.cache;
+  }
+
+  let pending = inflightGuildFetch.get(guild.id);
+  if (!pending) {
+    pending = guild.members
+      .fetch()
+      .then(() => {
+        lastGuildFetchAt.set(guild.id, Date.now());
+      })
+      .catch((err) => {
+        console.warn(
+          `[mission] guild.members.fetch() ข้ามชั่วคราว ใช้ cache แทน (${guild.id}):`,
+          err?.message || err
+        );
+        lastGuildFetchAt.set(
+          guild.id,
+          Date.now() - MEMBER_FETCH_COOLDOWN_MS + MEMBER_FETCH_ERROR_BACKOFF_MS
+        );
+      })
+      .finally(() => {
+        inflightGuildFetch.delete(guild.id);
+      });
+    inflightGuildFetch.set(guild.id, pending);
+  }
+
+  await pending;
+  return guild.members.cache;
+}
+
 function getCompletedCount(prog) {
   if (!prog) return 0;
   const count = Number(prog.completedCount);
@@ -380,8 +418,8 @@ export async function handleMissionInteraction(interaction) {
         deliveredMsg = `\n⚠️ ไม่สามารถส่งของเข้ากระเป๋า <@${mission.receiverUserId}> ได้ (ยังไม่มีตัวละครที่อนุมัติ)`;
       }
     } else if (mission.receiverRoleId) {
-      await interaction.guild.members.fetch();
-      const holders = interaction.guild.members.cache.filter(
+      const members = await ensureGuildMembersCached(interaction.guild);
+      const holders = members.filter(
         (m) => !m.user.bot && m.roles.cache.has(mission.receiverRoleId)
       );
       let deliveredCount = 0;
