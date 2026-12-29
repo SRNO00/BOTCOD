@@ -120,11 +120,50 @@ client.once(Events.ClientReady, async (readyClient) => {
   }, 60 * 1000);
 });
 
+const AUTO_DEFER_EPHEMERAL_COMMANDS = new Set([
+  'ภารกิจ',
+  'สตาฟ',
+  'เมนูผู้เล่น',
+  // ถ้าเห็นคำสั่งอื่นขึ้น [10062] ใน Log และเป็นคำสั่งที่ไม่เปิด Modal ทันที
+  // (และต้องการให้เห็นเฉพาะคนกด) เติมชื่อคำสั่งเพิ่มตรงนี้ได้เลย
+]);
+
 client.on(Events.InteractionCreate, async (interaction) => {
+  const startedAt = Date.now();
   try {
     if (interaction.isChatInputCommand()) {
       const command = commands.get(interaction.commandName);
-      if (command) await command.execute(interaction);
+      if (!command) return;
+
+      if (AUTO_DEFER_EPHEMERAL_COMMANDS.has(interaction.commandName)) {
+        if (!interaction.deferred && !interaction.replied) {
+          await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
+        }
+        const origReply = interaction.reply.bind(interaction);
+        interaction.deferReply = async () => {};
+        interaction.reply = (options) => {
+          if (typeof options === 'string') {
+            return interaction.editReply({ content: options });
+          }
+          const clean = { ...(options || {}) };
+          if (Array.isArray(clean.flags)) {
+            const kept = clean.flags.filter((f) => f !== MessageFlags.Ephemeral);
+            if (kept.length) clean.flags = kept;
+            else delete clean.flags;
+          } else if (typeof clean.flags === 'number') {
+            const kept = clean.flags & ~MessageFlags.Ephemeral;
+            if (kept) clean.flags = kept;
+            else delete clean.flags;
+          }
+          delete clean.ephemeral;
+          if (interaction.deferred) {
+            return interaction.editReply(clean);
+          }
+          return origReply(options);
+        };
+      }
+
+      await command.execute(interaction);
       return;
     }
 
@@ -313,11 +352,27 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
   } catch (error) {
-    console.error('❌ Interaction Error:', error);
+    const elapsed = Date.now() - startedAt;
+    const label = interaction.isChatInputCommand()
+      ? `/${interaction.commandName}`
+      : interaction.customId || interaction.type;
+
+    if (error?.code === 10062 || error?.rawError?.code === 10062) {
+      console.error(
+        `⚠️ [10062 Unknown interaction] ${label} ใช้เวลา ${elapsed}ms (ตอบเกิน 3 วิ หรือมีบอทรันซ้อน)`
+      );
+      return;
+    }
+
+    console.error(`❌ Interaction Error (${label}, ${elapsed}ms):`, error);
     if (!interaction.replied && !interaction.deferred) {
       await interaction.reply({
         content: '❌ เกิดข้อผิดพลาดในการประมวลผล กรุณาลองใหม่อีกครั้ง',
         flags: [MessageFlags.Ephemeral],
+      }).catch(() => {});
+    } else if (interaction.deferred && !interaction.replied) {
+      await interaction.editReply({
+        content: '❌ เกิดข้อผิดพลาดในการประมวลผล กรุณาลองใหม่อีกครั้ง',
       }).catch(() => {});
     }
   }

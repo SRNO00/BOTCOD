@@ -21,6 +21,15 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function getCompletedCount(prog) {
+  if (!prog) return 0;
+  if (typeof prog.completedCount === 'number' && prog.completedCount > 0) {
+    return prog.completedCount;
+  }
+  // รองรับข้อมูลเก่าที่เคยส่งมอบสำเร็จก่อนเพิ่มฟิลด์ completedCount
+  return prog.status === 'completed' ? 1 : 0;
+}
+
 async function addItemToInventory(guildId, characterId, userId, itemId, qty) {
   let inv = await PlayerInventory.findOne({ characterId, guildId });
   if (!inv) {
@@ -60,8 +69,11 @@ async function buildPlayerMissionPanel(interaction) {
       return false;
     }
     const prog = progressMap.get(m._id.toString());
-    if (prog?.status === 'completed') return false;
-    if (m.stock === 0 && !prog) return false;
+    const isAccepted = prog?.status === 'accepted';
+    const doneCount = getCompletedCount(prog);
+
+    if (m.stock === 0 && !isAccepted) return false;
+    if (m.stock > 0 && doneCount >= m.stock && !isAccepted) return false;
     return true;
   });
 
@@ -70,7 +82,14 @@ async function buildPlayerMissionPanel(interaction) {
 
   for (const m of visibleMissions) {
     const prog = progressMap.get(m._id.toString());
-    const stockText = m.stock === -1 ? 'ไม่จำกัด' : `เหลือ ${m.stock} รอบ`;
+    const doneCount = getCompletedCount(prog);
+    const remaining = m.stock === -1 ? -1 : Math.max(0, m.stock - doneCount);
+    const stockText =
+      m.stock === -1
+        ? doneCount > 0
+          ? `ไม่จำกัด (ทำแล้ว ${doneCount} รอบ)`
+          : 'ไม่จำกัด'
+        : `เหลือ ${remaining}/${m.stock} รอบ`;
     const receiverTag = m.receiverUserId
       ? ` | 📨 ส่งมอบให้: <@${m.receiverUserId}>`
       : m.receiverRoleId
@@ -81,13 +100,13 @@ async function buildPlayerMissionPanel(interaction) {
       `> ต้องใช้: **${m.requiredItemName}** × \`${m.requiredQty}\` | รางวัล: ${currencyIcon} \`${m.rewardMoney.toLocaleString()}\` ${currencyName}${receiverTag}`;
 
     if (prog?.status === 'accepted') {
-      acceptedList.push({ m, line });
+      acceptedList.push({ m, line, doneCount, remaining });
     } else {
-      availableList.push({ m, line });
+      availableList.push({ m, line, doneCount, remaining });
     }
   }
 
-  let body = `### 📜 กระดานภารกิจ — ${activeChar.name}\n*(แสดงเฉพาะภารกิจของตัวละครนี้)*\n\n`;
+  let body = `### 📜 กระดานภารกิจ — ${activeChar.name}\n*(แสดงเฉพาะภารกิจและโควต้าของตัวละครนี้)*\n\n`;
 
   if (acceptedList.length) {
     body += `🟡 **ภารกิจที่กำลังดำเนินการ (${acceptedList.length})**\n${acceptedList.map((x) => x.line).join('\n')}\n\n`;
@@ -113,9 +132,13 @@ async function buildPlayerMissionPanel(interaction) {
           .setCustomId('mission_accept')
           .setPlaceholder('📥 เลือกภารกิจที่ต้องการรับ...')
           .addOptions(
-            availableList.slice(0, 25).map(({ m }) => ({
+            availableList.slice(0, 25).map(({ m, remaining }) => ({
               label: m.title.slice(0, 100),
-              description: `หา ${m.requiredItemName} x${m.requiredQty} -> ${m.rewardMoney} ${currencyName}`.slice(0, 100),
+              description: (
+                m.stock === -1
+                  ? `หา ${m.requiredItemName} x${m.requiredQty} -> ${m.rewardMoney} ${currencyName}`
+                  : `เหลือ ${remaining}/${m.stock} รอบ | หา ${m.requiredItemName} x${m.requiredQty} -> ${m.rewardMoney}`
+              ).slice(0, 100),
               value: m._id.toString(),
             }))
           )
@@ -204,24 +227,61 @@ export async function handleMissionInteraction(interaction) {
       return interaction.reply({ content: '🚫 คุณไม่มียศที่กำหนดให้รับภารกิจนี้', flags: [MessageFlags.Ephemeral] });
     }
     if (mission.stock === 0) {
-      return interaction.reply({ content: '📭 ภารกิจนี้หมดโควต้าแล้ว กรุณารอสตาฟเพิ่มให้', flags: [MessageFlags.Ephemeral] });
+      return interaction.reply({ content: '📭 ภารกิจนี้ปิดรับแล้ว กรุณารอสตาฟเปิดเพิ่มให้', flags: [MessageFlags.Ephemeral] });
     }
 
-    const exists = await MissionProgress.findOne({ guildId, characterId: activeChar._id, missionId: mission._id });
-    if (exists) {
+    const exists = await MissionProgress.findOne({
+      guildId,
+      characterId: activeChar._id,
+      missionId: mission._id,
+    });
+    const doneCount = getCompletedCount(exists);
+
+    if (exists?.status === 'accepted') {
       return interaction.reply({
-        content: exists.status === 'completed' ? '✅ คุณทำภารกิจนี้เสร็จแล้ว' : '🟡 คุณรับภารกิจนี้ไว้อยู่แล้ว',
+        content: '🟡 คุณรับภารกิจนี้ไว้อยู่แล้ว',
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+    if (mission.stock > 0 && doneCount >= mission.stock) {
+      return interaction.reply({
+        content: `✅ คุณทำภารกิจนี้ครบโควต้าแล้ว (${doneCount}/${mission.stock} รอบ)`,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    await MissionProgress.create({
-      guildId,
-      characterId: activeChar._id,
-      userId,
-      missionId: mission._id,
-      status: 'accepted',
-    });
+    if (exists) {
+      const reopened = await MissionProgress.findOneAndUpdate(
+        { _id: exists._id, status: { $ne: 'accepted' } },
+        { $set: { status: 'accepted', completedCount: doneCount } },
+        { new: true }
+      );
+      if (!reopened) {
+        return interaction.reply({
+          content: '🟡 คุณรับภารกิจนี้ไว้อยู่แล้ว',
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+    } else {
+      try {
+        await MissionProgress.create({
+          guildId,
+          characterId: activeChar._id,
+          userId,
+          missionId: mission._id,
+          status: 'accepted',
+          completedCount: 0,
+        });
+      } catch (err) {
+        if (err?.code === 11000) {
+          return interaction.reply({
+            content: '🟡 คุณรับภารกิจนี้ไว้อยู่แล้ว',
+            flags: [MessageFlags.Ephemeral],
+          });
+        }
+        throw err;
+      }
+    }
 
     const container = await buildPlayerMissionPanel(interaction);
     return interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
@@ -264,12 +324,35 @@ export async function handleMissionInteraction(interaction) {
       });
     }
 
+    const doneCount = getCompletedCount(prog);
     if (mission.stock === 0) {
-      return interaction.reply({ content: '📭 ภารกิจนี้หมดโควต้าแล้ว กรุณารอสตาฟเพิ่มให้', flags: [MessageFlags.Ephemeral] });
+      return interaction.reply({ content: '📭 ภารกิจนี้ถูกปิดรับโควต้าแล้ว', flags: [MessageFlags.Ephemeral] });
     }
-    if (mission.stock > 0) {
-      mission.stock -= 1;
-      await mission.save();
+    if (mission.stock > 0 && doneCount >= mission.stock) {
+      return interaction.reply({
+        content: `✅ คุณทำภารกิจนี้ครบโควต้าแล้ว (${doneCount}/${mission.stock} รอบ)`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
+
+    // ล็อกการส่งมอบและเพิ่มรอบสำเร็จของตัวละครนี้แบบ Atomic (ไม่หัก mission.stock รวม)
+    const newDoneCount = doneCount + 1;
+    const claimed = await MissionProgress.findOneAndUpdate(
+      { _id: prog._id, status: 'accepted' },
+      {
+        $set: {
+          status: 'completed',
+          completedAt: new Date(),
+          completedCount: newDoneCount,
+        },
+      },
+      { new: true }
+    );
+    if (!claimed) {
+      return interaction.reply({
+        content: '⚠️ ภารกิจนี้ถูกส่งมอบไปแล้วหรือกำลังดำเนินการอยู่',
+        flags: [MessageFlags.Ephemeral],
+      });
     }
 
     // 1. หักของออกจากกระเป๋าผู้เล่น
@@ -321,10 +404,10 @@ export async function handleMissionInteraction(interaction) {
       roleMsg = `\n🏅 ได้รับยศรางวัล: <@&${mission.rewardRoleId}>`;
     }
 
-    // 5. บันทึกว่าส่งมอบแล้ว
-    prog.status = 'completed';
-    prog.completedAt = new Date();
-    await prog.save();
+    const remainMsg =
+      mission.stock === -1
+        ? `\n• โควต้าของคุณ: **ไม่จำกัด** (ทำสำเร็จแล้ว \`${newDoneCount}\` รอบ)`
+        : `\n• โควต้าของคุณ: เหลือ **\`${Math.max(0, mission.stock - newDoneCount)}/${mission.stock}\`** รอบ`;
 
     const container = await buildPlayerMissionPanel(interaction);
     await interaction.update({ components: [container], flags: [MessageFlags.IsComponentsV2] });
@@ -333,7 +416,7 @@ export async function handleMissionInteraction(interaction) {
       content:
         `🎉 **${activeChar.name}** ส่งมอบภารกิจ **${mission.title}** สำเร็จ!\n` +
         `• ส่งของ: **${mission.requiredItemName}** × \`${mission.requiredQty}\`\n` +
-        `• ได้รับเงิน: ${currencyIcon} **\`+${mission.rewardMoney.toLocaleString()}\`** ${currencyName}${deliveredMsg}${roleMsg}`,
+        `• ได้รับเงิน: ${currencyIcon} **\`+${mission.rewardMoney.toLocaleString()}\`** ${currencyName}${remainMsg}${deliveredMsg}${roleMsg}`,
       flags: [MessageFlags.Ephemeral],
     });
   }

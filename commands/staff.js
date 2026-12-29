@@ -92,7 +92,7 @@ export async function handleStaffMissionInteraction(interaction) {
         `• **สถานะ:** ${m.enabled ? '🟢 เปิดใช้งาน' : '🔴 ปิดใช้งาน'}\n` +
         `• **ต้องส่ง:** **${m.requiredItemName}** × \`${m.requiredQty}\`\n` +
         `• **เงินรางวัล:** ${currencyIcon} \`${m.rewardMoney.toLocaleString()}\` ${currencyName}\n` +
-        `• **โควต้าคงเหลือ:** \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ`}\`\n` +
+        `• **โควต้าต่อตัวละคร:** \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/ตัวละคร`}\`\n` +
         `• **ผู้รับของ:** ${receiverText}\n` +
         `• **ยศที่รับได้:** ${m.allowedRoleId ? `<@&${m.allowedRoleId}>` : 'ทุกคน'}\n` +
         `• **ยศรางวัล:** ${m.rewardRoleId ? `<@&${m.rewardRoleId}>` : 'ไม่มี'}`,
@@ -141,7 +141,7 @@ export async function handleStaffMissionInteraction(interaction) {
     if (customId === 'staff_mission_menu') {
       const missions = await Mission.find({ guildId }).sort({ createdAt: -1 });
       const preview = missions.length
-        ? missions.slice(0, 15).map((m, i) => `**${i + 1}.** ${m.enabled ? '🟢' : '🔴'} **${m.title}** — ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า: \`${m.stock === -1 ? 'ไม่จำกัด' : `เหลือ ${m.stock}`}\``).join('\n')
+        ? missions.slice(0, 15).map((m, i) => `**${i + 1}.** ${m.enabled ? '🟢' : '🔴'} **${m.title}** — ส่ง \`${m.requiredItemName}\` x${m.requiredQty} | รางวัล \`${m.rewardMoney}\` | โควต้า: \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/คน`}\``).join('\n')
         : '*ยังไม่มีภารกิจในระบบ กดปุ่ม **➕ สร้างภารกิจใหม่** เพื่อเริ่มต้น*';
 
       const row = new ActionRowBuilder().addComponents(
@@ -173,7 +173,7 @@ export async function handleStaffMissionInteraction(interaction) {
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_item').setLabel('ชื่อไอเท็มที่ต้องส่ง (ตรงกับในกระเป๋า)').setStyle(TextInputStyle.Short).setPlaceholder('เช่น สมุนไพรแผดตะวัน').setRequired(true)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_qty').setLabel('จำนวนไอเท็มที่ต้องส่ง (ตัวเลข)').setStyle(TextInputStyle.Short).setValue('1').setRequired(true)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_reward').setLabel('เงินรางวัล (ตัวเลข)').setStyle(TextInputStyle.Short).setValue('100').setRequired(true)),
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_stock').setLabel('โควต้าทั้งเซิร์ฟ (-1 = ไม่จำกัด)').setStyle(TextInputStyle.Short).setValue('-1').setRequired(true))
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_stock').setLabel('โควต้าต่อตัวละคร (-1 = ไม่จำกัด)').setStyle(TextInputStyle.Short).setValue('-1').setRequired(true))
       );
       await interaction.showModal(modal);
       return true;
@@ -187,7 +187,7 @@ export async function handleStaffMissionInteraction(interaction) {
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_item').setLabel('ชื่อไอเท็มที่ต้องส่ง').setStyle(TextInputStyle.Short).setValue(m.requiredItemName).setRequired(true)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_qty').setLabel('จำนวนไอเท็มที่ต้องส่ง').setStyle(TextInputStyle.Short).setValue(String(m.requiredQty)).setRequired(true)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_reward').setLabel('เงินรางวัล').setStyle(TextInputStyle.Short).setValue(String(m.rewardMoney)).setRequired(true)),
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_stock').setLabel('โควต้า (-1 = ไม่จำกัด, 0 = ปิดรับ)').setStyle(TextInputStyle.Short).setValue(String(m.stock)).setRequired(true))
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('m_stock').setLabel('โควต้าต่อตัวละคร (-1 = ไม่จำกัด, 0 = ปิด)').setStyle(TextInputStyle.Short).setValue(String(m.stock)).setRequired(true))
       );
       await interaction.showModal(modal);
       return true;
@@ -240,12 +240,12 @@ export async function handleStaffMissionInteraction(interaction) {
 
     if (mode === 'create') {
       await Mission.create({ guildId, title, requiredItemName, requiredQty, rewardMoney, stock, enabled: true });
-      await interaction.reply({ content: `✅ สร้างภารกิจ **${title}** เรียบร้อยแล้ว!\n• ต้องส่ง: **${requiredItemName}** × \`${requiredQty}\`\n• เงินรางวัล: ${currencyIcon} \`${rewardMoney.toLocaleString()}\` ${currencyName}\n• โควต้า: \`${stock === -1 ? 'ไม่จำกัด' : `${stock} รอบ`}\``, flags: [MessageFlags.Ephemeral] });
+      await interaction.reply({ content: `✅ สร้างภารกิจ **${title}** เรียบร้อยแล้ว!\n• ต้องส่ง: **${requiredItemName}** × \`${requiredQty}\`\n• เงินรางวัล: ${currencyIcon} \`${rewardMoney.toLocaleString()}\` ${currencyName}\n• โควต้าต่อตัวละคร: \`${stock === -1 ? 'ไม่จำกัด' : `${stock} รอบ/ตัวละคร`}\``, flags: [MessageFlags.Ephemeral] });
       return true;
     }
     if (mode === 'edit') {
       const m = await Mission.findByIdAndUpdate(param1, { $set: { title, requiredItemName, requiredQty, rewardMoney, stock } }, { new: true });
-      await interaction.reply({ content: m ? `✅ อัปเดตภารกิจ **${m.title}** เรียบร้อยแล้ว!` : '❌ ไม่พบภารกิจนี้แล้ว', flags: [MessageFlags.Ephemeral] });
+      await interaction.reply({ content: m ? `✅ อัปเดตภารกิจ **${m.title}** เรียบร้อยแล้ว!\n• โควต้าต่อตัวละคร: \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/ตัวละคร`}\`` : '❌ ไม่พบภารกิจนี้แล้ว', flags: [MessageFlags.Ephemeral] });
       return true;
     }
   }
