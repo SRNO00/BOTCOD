@@ -28,17 +28,25 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-// คำนวณงวดหวยปัจจุบันตาม "วันเวลาในโรล" (ออกทุกวันที่ 1 และ 16 ของเดือนในโรล)
+function parseDrawKeyToNumber(key) {
+  const match = String(key || '').match(/^Y(\d+)-M(\d+)-D(\d+)$/);
+  if (!match) return null;
+  return (
+    parseInt(match[1], 10) * 10000 +
+    parseInt(match[2], 10) * 100 +
+    parseInt(match[3], 10)
+  );
+}
+
+// คำนวณงวดหวยปัจจุบันตาม "วันเวลาในโรล" (วันที่ 1-15 เปิดขายงวดวันที่ 16 / วันที่ 16-30 เปิดขายงวดวันที่ 1 เดือนถัดไป)
 export function getCurrentDrawInfo(config) {
   const rp = getRoleplayDateTime(config);
   let year = rp.year;
   let month = rp.month;
   const day = rp.day;
 
-  let targetDay = 1;
-  if (day <= 1) {
-    targetDay = 1;
-  } else if (day <= 16) {
+  let targetDay = 16;
+  if (day < 16) {
     targetDay = 16;
   } else {
     targetDay = 1;
@@ -109,18 +117,23 @@ export async function announceLotteryResult(client, guildId, config, draw) {
 // ตรวจสอบและออกรางวัลให้ทุกงวดที่ถึงกำหนดวันที่ 1 หรือ 16 ตามเวลาในโรลแล้ว
 export async function processDueLotteryDraws(guildId, config, client = null) {
   const rp = getRoleplayDateTime(config);
-  const nowKey = rp.dateKey;
+  const nowNum = parseDrawKeyToNumber(rp.dateKey);
+  if (nowNum === null) return;
 
   const pendingDraws = await LotteryDraw.find({ guildId, winningNumber: null });
   for (const draw of pendingDraws) {
-    // เมื่อวันเวลาในโรลเดินถึงหรือเลยวันที่กำหนดออกรางวัล (<= nowKey) ให้ออกรางวัลทันที
-    if (draw.drawKey.startsWith('Y') && draw.drawKey <= nowKey) {
-      draw.winningNumber = pad2(randInt(0, 99));
-      draw.drawnAt = new Date();
-      await draw.save();
+    const drawNum = parseDrawKeyToNumber(draw.drawKey);
+    // เมื่อวันเวลาในโรลเดินถึงหรือเลยวันที่กำหนดออกรางวัล (<= nowNum) ให้ออกรางวัลทันทีแบบ Atomic
+    if (drawNum !== null && drawNum <= nowNum) {
+      const winNum = pad2(randInt(0, 99));
+      const updatedDraw = await LotteryDraw.findOneAndUpdate(
+        { _id: draw._id, winningNumber: null },
+        { $set: { winningNumber: winNum, drawnAt: new Date() } },
+        { returnDocument: 'after' }
+      );
 
-      if (client) {
-        await announceLotteryResult(client, guildId, config, draw);
+      if (updatedDraw && client) {
+        await announceLotteryResult(client, guildId, config, updatedDraw);
       }
     }
   }
@@ -148,15 +161,46 @@ export async function getOrCreateCurrentDraw(guildId, config = null, client = nu
     while (boardSet.size < 10) {
       boardSet.add(pad2(randInt(0, 99)));
     }
-    draw = await LotteryDraw.create({
-      guildId,
-      drawKey,
-      drawLabel,
-      boardNumbers: Array.from(boardSet).sort(),
-      winningNumber: null,
-    });
+    try {
+      draw = await LotteryDraw.create({
+        guildId,
+        drawKey,
+        drawLabel,
+        boardNumbers: Array.from(boardSet).sort(),
+        winningNumber: null,
+      });
+    } catch (err) {
+      if (err?.code === 11000) {
+        draw = await LotteryDraw.findOne({ guildId, drawKey });
+      } else {
+        throw err;
+      }
+    }
   }
   return draw;
+}
+
+async function getOrCreateTicket(guildId, characterId, userId, drawKey) {
+  let ticket = await LotteryTicket.findOne({ guildId, characterId, drawKey });
+  if (!ticket) {
+    try {
+      ticket = await LotteryTicket.create({
+        guildId,
+        characterId,
+        userId,
+        drawKey,
+        purchasedNumbers: [],
+        petHintNumbers: [],
+      });
+    } catch (err) {
+      if (err?.code === 11000) {
+        ticket = await LotteryTicket.findOne({ guildId, characterId, drawKey });
+      } else {
+        throw err;
+      }
+    }
+  }
+  return ticket;
 }
 
 async function grantLotteryTicketItem(guildId, characterId, userId, drawLabel) {
@@ -200,23 +244,14 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
   const balance = wallet?.balance || 0;
 
   const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
-  let ticket = await LotteryTicket.findOne({ guildId, characterId: activeChar._id, drawKey: draw.drawKey });
-  if (!ticket) {
-    ticket = await LotteryTicket.create({
-      guildId,
-      characterId: activeChar._id,
-      userId,
-      drawKey: draw.drawKey,
-      purchasedNumbers: [],
-      petHintNumbers: [],
-    });
-  }
+  const ticket = await getOrCreateTicket(guildId, activeChar._id, userId, draw.drawKey);
 
+  const sortedPurchased = [...ticket.purchasedNumbers].sort();
   const allAvailableNumbers = Array.from(new Set([...draw.boardNumbers, ...ticket.petHintNumbers])).sort();
 
   const boardDisplay = allAvailableNumbers
     .map((num) => {
-      const isBought = ticket.purchasedNumbers.includes(num);
+      const isBought = sortedPurchased.includes(num);
       const isPetHint = ticket.petHintNumbers.includes(num);
       if (isBought) return `~~\`${num}\`~~✅`;
       if (isPetHint) return `🐾**\`${num}\`**`;
@@ -224,18 +259,45 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
     })
     .join('  ');
 
-  const myNumbersText = ticket.purchasedNumbers.length
-    ? ticket.purchasedNumbers.map((n) => `🎟️ **\`${n}\`**`).join('  ')
+  const myNumbersText = sortedPurchased.length
+    ? sortedPurchased.map((n) => `🎟️ **\`${n}\`**`).join('  ')
     : '*ยังไม่ได้ซื้อเลขในงวดนี้*';
 
   const petHintsText = ticket.petHintNumbers.length
     ? `\n🐾 **เลขเด็ดที่สัตว์เลี้ยงใบ้ให้ในใบหวย:** ${ticket.petHintNumbers.map((n) => `**\`${n}\`**`).join(', ')}`
     : '';
 
-  const lastFinishedDraw = await LotteryDraw.findOne({ guildId, winningNumber: { $ne: null } }).sort({ drawnAt: -1 });
+  const lastFinishedDraw = await LotteryDraw.findOne({ guildId, winningNumber: { $ne: null } }).sort({ drawnAt: -1, _id: -1 });
   let lastResultText = '⏳ *ยังไม่มีประวัติการออกรางวัลงวดก่อนหน้า*';
   let claimableTicket = null;
   let claimableDraw = null;
+  let totalClaimableCount = 0;
+
+  // ค้นหารางวัลที่ยังไม่ได้ขึ้นเงินย้อนหลังทุกงวดของตัวละครนี้
+  const unclaimedTickets = await LotteryTicket.find({
+    guildId,
+    characterId: activeChar._id,
+    claimed: { $ne: true },
+  });
+  if (unclaimedTickets.length > 0) {
+    const ticketByDrawKey = new Map(unclaimedTickets.map((t) => [t.drawKey, t]));
+    const finishedForTickets = await LotteryDraw.find({
+      guildId,
+      drawKey: { $in: Array.from(ticketByDrawKey.keys()) },
+      winningNumber: { $ne: null },
+    }).sort({ drawnAt: -1, _id: -1 });
+
+    for (const fDraw of finishedForTickets) {
+      const t = ticketByDrawKey.get(fDraw.drawKey);
+      if (t && t.purchasedNumbers.includes(fDraw.winningNumber)) {
+        totalClaimableCount += 1;
+        if (!claimableDraw) {
+          claimableDraw = fDraw;
+          claimableTicket = t;
+        }
+      }
+    }
+  }
 
   if (lastFinishedDraw) {
     lastResultText = `🏆 **${lastFinishedDraw.drawLabel}:** เลขที่ออกคือ **\`${lastFinishedDraw.winningNumber}\`**`;
@@ -246,8 +308,6 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
     });
     if (prevTicket && prevTicket.purchasedNumbers.includes(lastFinishedDraw.winningNumber)) {
       if (!prevTicket.claimed) {
-        claimableTicket = prevTicket;
-        claimableDraw = lastFinishedDraw;
         lastResultText += `\n🎉 **ยินดีด้วย! ใบหวยของ ${activeChar.name} ถูกรางวัล! กดปุ่มรับเงินรางวัลด้านล่างได้เลย!**`;
       } else {
         lastResultText += `\n✅ *(ขึ้นเงินรางวัลแล้ว)*`;
@@ -255,14 +315,25 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
     }
   }
 
+  if (claimableDraw && (!lastFinishedDraw || claimableDraw.drawKey !== lastFinishedDraw.drawKey)) {
+    lastResultText += `\n🎉 **คุณมีรางวัลย้อนหลังที่ยังไม่ได้ขึ้นเงินจาก ${claimableDraw.drawLabel} (เลข \`${claimableDraw.winningNumber}\`)! กดปุ่มรับเงินรางวัลด้านล่างได้เลย!**`;
+  }
+  if (totalClaimableCount > 1) {
+    lastResultText += `\n*(มีรางวัลรอขึ้นเงินทั้งหมด ${totalClaimableCount} งวด)*`;
+  }
+
+  const drawClosedNotice = draw.winningNumber
+    ? `\n🔒 **งวดนี้ออกรางวัลไปแล้ว (เลขที่ออก: \`${draw.winningNumber}\`)** — ปิดรับซื้อชั่วคราวจนกว่าจะขึ้นงวดถัดไป`
+    : '';
+
   let content =
     `### 🎟️ แผงลอตเตอรี่โรลเพลย์ — ${draw.drawLabel}\n` +
     `🕰️ **วันเวลาปัจจุบันในโรล:** ${rp.fullText}\n` +
     `🎭 ตัวละคร: **${activeChar.name}** | ยอดเงิน: ${currencyIcon} \`${balance.toLocaleString()}\` ${currencyName}\n` +
     `📅 **กำหนดออกรางวัล:** ทุก **วันที่ 1** และ **วันที่ 16** ของเดือน *(อิงตามปฏิทินในโรล)*\n` +
-    `💰 **ราคาใบละ:** ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName} | **รางวัลเลขท้าย 2 ตัว:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}\n\n` +
-    `📋 **เลขในใบลอตเตอรี่งวดนี้ (กดเลือกซื้อได้):**\n${boardDisplay}${petHintsText}\n\n` +
-    `🧾 **เลขที่คุณซื้อไว้ในงวดนี้ (${ticket.purchasedNumbers.length} ใบ):**\n${myNumbersText}\n\n` +
+    `💰 **ราคาใบละ:** ${currencyIcon} \`${ticketPrice.toLocaleString()}\` ${currencyName} | **รางวัลเลขท้าย 2 ตัว:** ${currencyIcon} **\`${prizeAmount.toLocaleString()}\`** ${currencyName}${drawClosedNotice}\n\n` +
+    `📋 **เลขในใบลอตเตอรี่งวดนี้ (${draw.winningNumber ? 'ปิดรับซื้อแล้ว' : 'กดเลือกซื้อได้'}):**\n${boardDisplay}${petHintsText}\n\n` +
+    `🧾 **เลขที่คุณซื้อไว้ในงวดนี้ (${sortedPurchased.length} ใบ):**\n${myNumbersText}\n\n` +
     `---\n${lastResultText}`;
 
   if (bannerMsg) {
@@ -276,8 +347,8 @@ export async function buildLotteryPanel(interaction, bannerMsg = '') {
       new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small)
     );
 
-  const buyableNumbers = allAvailableNumbers.filter((n) => !ticket.purchasedNumbers.includes(n));
-  if (buyableNumbers.length > 0) {
+  const buyableNumbers = allAvailableNumbers.filter((n) => !sortedPurchased.includes(n));
+  if (!draw.winningNumber && buyableNumbers.length > 0) {
     const select = new StringSelectMenuBuilder()
       .setCustomId('lottery_buy_number')
       .setPlaceholder(`เลือกเลขหวยที่ต้องการซื้อ (ใบละ ${ticketPrice.toLocaleString()} ${currencyName})...`)
@@ -332,36 +403,47 @@ export async function handleLotteryInteraction(interaction) {
     const chosenNum = interaction.values[0];
     const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
 
-    const wallet = await CharacterWallet.findOne({ characterId: activeChar._id, guildId });
-    if (!wallet || wallet.balance < ticketPrice) {
+    if (draw.winningNumber) {
       return interaction.reply({
-        content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอ (ต้องใช้ \`${ticketPrice.toLocaleString()}\` ${currencyName})`,
+        content: `⚠️ **${draw.drawLabel}** ออกรางวัลไปแล้ว (\`${draw.winningNumber}\`) ไม่สามารถซื้อเพิ่มในงวดนี้ได้ครับ`,
         flags: [MessageFlags.Ephemeral],
       });
     }
 
-    let ticket = await LotteryTicket.findOne({ guildId, characterId: activeChar._id, drawKey: draw.drawKey });
-    if (!ticket) {
-      ticket = await LotteryTicket.create({
-        guildId,
-        characterId: activeChar._id,
-        userId,
-        drawKey: draw.drawKey,
-        purchasedNumbers: [],
-        petHintNumbers: [],
-      });
+    const ticket = await getOrCreateTicket(guildId, activeChar._id, userId, draw.drawKey);
+    const validNumbers = new Set([...draw.boardNumbers, ...ticket.petHintNumbers]);
+    if (!validNumbers.has(chosenNum)) {
+      return interaction.reply({ content: `⚠️ หมายเลข \`${chosenNum}\` ไม่มีอยู่ในแผงลอตเตอรี่งวดนี้ครับ`, flags: [MessageFlags.Ephemeral] });
     }
 
     if (ticket.purchasedNumbers.includes(chosenNum)) {
       return interaction.reply({ content: `⚠️ คุณซื้อหมายเลข \`${chosenNum}\` ในงวดนี้ไปแล้วครับ`, flags: [MessageFlags.Ephemeral] });
     }
 
-    wallet.balance -= ticketPrice;
-    await wallet.save();
+    const updatedWallet = await CharacterWallet.findOneAndUpdate(
+      { characterId: activeChar._id, guildId, balance: { $gte: ticketPrice } },
+      { $inc: { balance: -ticketPrice } },
+      { returnDocument: 'after' }
+    );
+    if (!updatedWallet) {
+      return interaction.reply({
+        content: `❌ ยอดเงินของ **${activeChar.name}** ไม่เพียงพอ (ต้องใช้ \`${ticketPrice.toLocaleString()}\` ${currencyName})`,
+        flags: [MessageFlags.Ephemeral],
+      });
+    }
 
-    ticket.purchasedNumbers.push(chosenNum);
-    ticket.purchasedNumbers.sort();
-    await ticket.save();
+    const updatedTicket = await LotteryTicket.findOneAndUpdate(
+      { _id: ticket._id, purchasedNumbers: { $ne: chosenNum } },
+      { $addToSet: { purchasedNumbers: chosenNum } },
+      { returnDocument: 'after' }
+    );
+    if (!updatedTicket) {
+      await CharacterWallet.findOneAndUpdate(
+        { characterId: activeChar._id, guildId },
+        { $inc: { balance: ticketPrice } }
+      );
+      return interaction.reply({ content: `⚠️ คุณซื้อหมายเลข \`${chosenNum}\` ในงวดนี้ไปแล้วครับ`, flags: [MessageFlags.Ephemeral] });
+    }
 
     await grantLotteryTicketItem(guildId, activeChar._id, userId, draw.drawLabel);
 
@@ -381,14 +463,26 @@ export async function handleLotteryInteraction(interaction) {
     if (interaction.customId.startsWith('lottery_btn_claim:')) {
       const drawKey = interaction.customId.replace('lottery_btn_claim:', '');
       const draw = await LotteryDraw.findOne({ guildId, drawKey });
-      const ticket = await LotteryTicket.findOne({ guildId, characterId: activeChar._id, drawKey });
 
-      if (!draw || !draw.winningNumber || !ticket || ticket.claimed || !ticket.purchasedNumbers.includes(draw.winningNumber)) {
-        return interaction.reply({ content: '⚠️ ไม่พบสิทธิ์รับรางวัลหรือคุณรับเงินรางวัลนี้ไปแล้วครับ', flags: [MessageFlags.Ephemeral] });
+      if (!draw || !draw.winningNumber) {
+        return interaction.reply({ content: '⚠️ ไม่พบข้อมูลการออกรางวัลของงวดนี้ครับ', flags: [MessageFlags.Ephemeral] });
       }
 
-      ticket.claimed = true;
-      await ticket.save();
+      const claimedTicket = await LotteryTicket.findOneAndUpdate(
+        {
+          guildId,
+          characterId: activeChar._id,
+          drawKey,
+          claimed: { $ne: true },
+          purchasedNumbers: draw.winningNumber,
+        },
+        { $set: { claimed: true } },
+        { returnDocument: 'after' }
+      );
+
+      if (!claimedTicket) {
+        return interaction.reply({ content: '⚠️ ไม่พบสิทธิ์รับรางวัลหรือคุณรับเงินรางวัลนี้ไปแล้วครับ', flags: [MessageFlags.Ephemeral] });
+      }
 
       await CharacterWallet.findOneAndUpdate(
         { characterId: activeChar._id, guildId },

@@ -29,6 +29,8 @@ import { getActiveCharacter } from './char.js';
 import { buildProfilePanel, formatRoleplayClock } from './profile.js';
 import { GAME_META, getGameConfig } from './gamble.js';
 import { getOrCreateCurrentDraw, announceLotteryResult } from './lottery.js';
+import { LotteryDraw } from '../models/LotteryData.js';
+import { getRoleplayDateTime } from '../utils/rpTime.js';
 import { PET_SPECIES, getPetPrice } from './pet.js';
 import { runAutomatedPayrollAndTax, getPersonalBrackets } from './payroll_tax.js';
 import { Mission, MissionProgress } from '../models/Mission.js';
@@ -114,7 +116,7 @@ export async function handleStaffMissionInteraction(interaction) {
     if (customId.startsWith('staff_mission_recv_user_sel:')) {
       const missionId = customId.split(':')[1];
       const pickedUserId = interaction.values[0];
-      const m = await Mission.findByIdAndUpdate(missionId, { $set: { receiverUserId: pickedUserId, receiverRoleId: null } }, { new: true });
+      const m = await Mission.findByIdAndUpdate(missionId, { $set: { receiverUserId: pickedUserId, receiverRoleId: null } }, { returnDocument: 'after' });
       await interaction.update({ content: `✅ ตั้งผู้รับของภารกิจ **${m?.title}** เป็น <@${pickedUserId}> เรียบร้อยแล้ว!`, components: [] });
       return true;
     }
@@ -141,7 +143,7 @@ export async function handleStaffMissionInteraction(interaction) {
     if (field === 'recv') { update.receiverRoleId = roleId; update.receiverUserId = null; label = 'ยศผู้รับของ'; }
     else if (field === 'allow') { update.allowedRoleId = roleId; label = 'ยศที่รับภารกิจได้'; }
     else if (field === 'reward') { update.rewardRoleId = roleId; label = 'ยศรางวัลเมื่อส่งสำเร็จ'; }
-    const m = await Mission.findByIdAndUpdate(missionId, { $set: update }, { new: true });
+    const m = await Mission.findByIdAndUpdate(missionId, { $set: update }, { returnDocument: 'after' });
     await interaction.update({ content: `✅ ตั้งค่า **${label}** ของภารกิจ **${m?.title}** เป็น <@&${roleId}> เรียบร้อยแล้ว!`, components: [] });
     return true;
   }
@@ -301,7 +303,7 @@ export async function handleStaffMissionInteraction(interaction) {
       return true;
     }
     if (mode === 'edit') {
-      const m = await Mission.findByIdAndUpdate(param1, { $set: { title, requiredItemName, requiredQty, rewardMoney, stock } }, { new: true });
+      const m = await Mission.findByIdAndUpdate(param1, { $set: { title, requiredItemName, requiredQty, rewardMoney, stock } }, { returnDocument: 'after' });
       await interaction.reply({ content: m ? `✅ อัปเดตภารกิจ **${m.title}** เรียบร้อยแล้ว!\n• โควต้าต่อตัวละคร: \`${m.stock === -1 ? 'ไม่จำกัด' : `${m.stock} รอบ/ตัวละคร`}\`` : '❌ ไม่พบภารกิจนี้แล้ว', flags: [MessageFlags.Ephemeral] });
       return true;
     }
@@ -439,7 +441,7 @@ export async function handleStaffTravelInteraction(interaction) {
     return true;
   }
   if (interaction.isRoleSelectMenu() && id.startsWith('staff_travel_pick_role_edit:')) {
-    const loc = await TravelLocation.findOneAndUpdate({ _id: id.split(':')[1], guildId }, { $set: { roleId: interaction.values[0] } }, { new: true });
+    const loc = await TravelLocation.findOneAndUpdate({ _id: id.split(':')[1], guildId }, { $set: { roleId: interaction.values[0] } }, { returnDocument: 'after' });
     await interaction.update({ content: `✅ เปลี่ยนยศของ **${loc?.name || 'สถานที่'}** เป็น <@&${interaction.values[0]}> เรียบร้อยแล้ว!`, components: [] });
     return true;
   }
@@ -1899,12 +1901,15 @@ export async function handleStaffInteraction(interaction) {
     }
     if (interaction.customId === 'staff_lottery_menu') {
       const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
+      const drawStatusText = draw.winningNumber
+        ? `🔴 ออกรางวัลแล้ว (เลขที่ออก: \`${draw.winningNumber}\`)`
+        : '🟢 เปิดรับซื้อ';
       return interaction.reply({
-        content: `### 🎟️ ตั้งค่าระบบหวย\n• **งวดปัจจุบัน:** ${draw.drawLabel}\n• **ราคาซื้อ:** ${currencyIcon} \`${(config?.lotterySettings?.ticketPrice ?? 50).toLocaleString()}\`\n• **เงินรางวัล:** ${currencyIcon} \`${(config?.lotterySettings?.prizeAmount ?? 2000).toLocaleString()}\`\n• **ห้องประกาศผล:** ${config?.lotterySettings?.announceChannelId ? `<#${config.lotterySettings.announceChannelId}>` : '*ไม่ได้กำหนด*'}`,
+        content: `### 🎟️ ตั้งค่าระบบหวย\n• **งวดปัจจุบัน:** ${draw.drawLabel}\n• **สถานะงวด:** ${drawStatusText}\n• **ราคาซื้อ:** ${currencyIcon} \`${(config?.lotterySettings?.ticketPrice ?? 50).toLocaleString()}\`\n• **เงินรางวัล:** ${currencyIcon} \`${(config?.lotterySettings?.prizeAmount ?? 2000).toLocaleString()}\`\n• **ห้องประกาศผล:** ${config?.lotterySettings?.announceChannelId ? `<#${config.lotterySettings.announceChannelId}>` : '*ไม่ได้กำหนด*'}`,
         components: [new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('staff_lottery_edit_cfg').setLabel('✏️ ตั้งราคาใบหวย & เงินรางวัล').setStyle(ButtonStyle.Primary),
           new ButtonBuilder().setCustomId('staff_lottery_set_channel').setLabel('📢 เลือกห้องประกาศผลหวย').setStyle(ButtonStyle.Success),
-          new ButtonBuilder().setCustomId('staff_lottery_force_draw').setLabel('🎲 ออกรางวัลงวดนี้ทันที').setStyle(ButtonStyle.Danger)
+          new ButtonBuilder().setCustomId('staff_lottery_force_draw').setLabel('🎲 ออกรางวัลงวดนี้ทันที').setStyle(ButtonStyle.Danger).setDisabled(Boolean(draw.winningNumber))
         )],
         flags: [MessageFlags.Ephemeral],
       });
@@ -1918,10 +1923,27 @@ export async function handleStaffInteraction(interaction) {
     }
     if (interaction.customId === 'staff_lottery_force_draw') {
       const draw = await getOrCreateCurrentDraw(guildId, config, interaction.client);
+      if (draw.winningNumber) {
+        return interaction.reply({
+          content: `⚠️ **${draw.drawLabel}** ออกรางวัลไปแล้ว (เลขที่ออก: **\`${draw.winningNumber}\`**)`,
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
       const winNum = String(crypto.randomInt(0, 100)).padStart(2, '0');
-      draw.winningNumber = winNum; draw.drawnAt = new Date(); await draw.save();
-      await announceLotteryResult(interaction.client, guildId, config, draw);
-      return interaction.reply({ content: `🎉 ออกรางวัล **${draw.drawLabel}** เลข **\`${winNum}\`** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] });
+      const updatedDraw = await LotteryDraw.findOneAndUpdate(
+        { _id: draw._id, winningNumber: null },
+        { $set: { winningNumber: winNum, drawnAt: new Date() } },
+        { returnDocument: 'after' }
+      );
+      if (!updatedDraw) {
+        const latestDraw = await LotteryDraw.findById(draw._id).catch(() => null);
+        return interaction.reply({
+          content: `⚠️ **${draw.drawLabel}** ถูกออกรางวัลไปแล้ว${latestDraw?.winningNumber ? ` (เลขที่ออก: **\`${latestDraw.winningNumber}\`**)` : ''}`,
+          flags: [MessageFlags.Ephemeral],
+        });
+      }
+      await announceLotteryResult(interaction.client, guildId, config, updatedDraw);
+      return interaction.reply({ content: `🎉 ออกรางวัล **${updatedDraw.drawLabel}** เลข **\`${updatedDraw.winningNumber}\`** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] });
     }
     if (interaction.customId === 'staff_pet_menu') {
       const pool = config?.petSettings?.dialoguePool || [];
@@ -2000,9 +2022,11 @@ export async function handleStaffInteraction(interaction) {
     if (interaction.customId === 'staff_page_next') { state.page += 1; return interaction.update({ components: [await buildStaffPanel(interaction)], flags: [MessageFlags.IsComponentsV2] }); }
     if (interaction.customId === 'staff_btn_refresh') { return interaction.update({ components: [await buildStaffPanel(interaction)], flags: [MessageFlags.IsComponentsV2] }); }
     if (interaction.customId === 'staff_clock_set') {
+      const rp = getRoleplayDateTime(config);
+      const currentTimeStr = `${String(rp.hour).padStart(2, '0')}:${String(rp.minute).padStart(2, '0')}`;
       return interaction.showModal(new ModalBuilder().setCustomId('staff_modal:clock:set').setTitle('⏰ ตั้งนาฬิกาเฉพาะของโรล').addComponents(
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('era_label').setLabel('วันที่ / เดือน / ปี ของโรล').setStyle(TextInputStyle.Short).setValue(config?.rpEraLabel || 'วันที่ 1 เดือน 1 ปีที่ 1').setRequired(true)),
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('time_str').setLabel('เวลาเริ่มต้น (HH:MM)').setStyle(TextInputStyle.Short).setValue('08:00').setRequired(true)),
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('era_label').setLabel('วันที่ / เดือน / ปี ของโรล').setStyle(TextInputStyle.Short).setValue(rp.displayDate).setRequired(true)),
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('time_str').setLabel('เวลาเริ่มต้น (HH:MM)').setStyle(TextInputStyle.Short).setValue(currentTimeStr).setRequired(true)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('time_speed').setLabel('ความเร็วเวลา (1=ปกติ, 0=หยุด)').setStyle(TextInputStyle.Short).setValue(String(config?.rpTimeSpeed ?? 1)).setRequired(true))
       ));
     }
@@ -2198,11 +2222,36 @@ export async function handleStaffInteraction(interaction) {
       return interaction.reply({ content: `✅ อัปเดตการตั้งค่าเกมพนันเรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] });
     }
     if (category === 'clock') {
+      const eraLabelInput = interaction.fields.getTextInputValue('era_label').trim();
+      const dayMatch = eraLabelInput.match(/วันที่\s*(\d+)/);
+      const monthMatch = eraLabelInput.match(/เดือน(?:ที่)?\s*(\d+)/);
+      const yearMatch = eraLabelInput.match(/ปี(?:ศักราช|ที่)?\s*(\d+)/);
+      if (!dayMatch || !monthMatch || !yearMatch) {
+        return interaction.reply({ content: '❌ รูปแบบวันที่ไม่ถูกต้อง กรุณาระบุให้ครบทั้ง วันที่ เดือน และ ปี (เช่น `วันที่ 1 เดือน 1 ปีที่ 1`)', flags: [MessageFlags.Ephemeral] });
+      }
+      const dayVal = parseInt(dayMatch[1], 10);
+      const monthVal = parseInt(monthMatch[1], 10);
+      const yearVal = parseInt(yearMatch[1], 10);
+      if (dayVal < 1 || dayVal > 30 || monthVal < 1 || monthVal > 12 || yearVal < 1) {
+        return interaction.reply({ content: '❌ ค่าวันที่ต้องอยู่ระหว่าง 1-30, เดือน 1-12 และปีต้องมากกว่าหรือเท่ากับ 1', flags: [MessageFlags.Ephemeral] });
+      }
       const match = interaction.fields.getTextInputValue('time_str').trim().match(/^(\d{1,2}):(\d{2})$/);
       if (!match) return interaction.reply({ content: '❌ รูปแบบเวลาไม่ถูกต้อง (HH:MM)', flags: [MessageFlags.Ephemeral] });
-      const speed = parseFloat(interaction.fields.getTextInputValue('time_speed'));
-      const baseDate = new Date(Date.UTC(2026, 0, 1, Math.min(23, Math.max(0, parseInt(match[1], 10))), Math.min(59, Math.max(0, parseInt(match[2], 10))), 0));
-      const updatedCfg = await GuildConfig.findOneAndUpdate({ guildId }, { $set: { rpEraLabel: interaction.fields.getTextInputValue('era_label').trim(), rpBaseTimestamp: baseDate.getTime(), rpRealUpdatedAt: Date.now(), rpTimeSpeed: isNaN(speed) || speed < 0 ? 1 : speed } }, { new: true });
+      const hourVal = parseInt(match[1], 10);
+      const minuteVal = parseInt(match[2], 10);
+      if (hourVal < 0 || hourVal > 23 || minuteVal < 0 || minuteVal > 59) {
+        return interaction.reply({ content: '❌ เวลาต้องอยู่ระหว่าง 00:00 ถึง 23:59', flags: [MessageFlags.Ephemeral] });
+      }
+      const speed = parseFloat(interaction.fields.getTextInputValue('time_speed').trim());
+      if (!Number.isFinite(speed) || speed < 0) {
+        return interaction.reply({ content: '❌ ความเร็วเวลาต้องเป็นตัวเลขตั้งแต่ 0 ขึ้นไป (1=ปกติ, 0=หยุด)', flags: [MessageFlags.Ephemeral] });
+      }
+      const baseDate = new Date(Date.UTC(2026, 0, 1, hourVal, minuteVal, 0));
+      const updatedCfg = await GuildConfig.findOneAndUpdate(
+        { guildId },
+        { $set: { rpEraLabel: eraLabelInput, rpBaseTimestamp: baseDate.getTime(), rpRealUpdatedAt: Date.now(), rpTimeSpeed: speed } },
+        { returnDocument: 'after' }
+      );
       return interaction.reply({ content: `✅ ตั้งนาฬิกาเฉพาะของโรลเรียบร้อยแล้ว!\n${formatRoleplayClock(updatedCfg)}`, flags: [MessageFlags.Ephemeral] });
     }
     if (category === 'prof_info') {
@@ -2230,7 +2279,7 @@ export async function handleStaffInteraction(interaction) {
       const targetChar = await getActiveCharacter(guildId, param1);
       if (!targetChar) return interaction.reply({ content: `⚠️ <@${param1}> ยังไม่มีตัวละครที่อนุมัติ`, flags: [MessageFlags.Ephemeral] });
       if (mode === 'add') {
-        const w = await CharacterWallet.findOneAndUpdate({ characterId: targetChar._id, guildId }, { $inc: { balance: amount }, $setOnInsert: { userId: param1 } }, { upsert: true, new: true });
+        const w = await CharacterWallet.findOneAndUpdate({ characterId: targetChar._id, guildId }, { $inc: { balance: amount }, $setOnInsert: { userId: param1 } }, { upsert: true, returnDocument: 'after' });
         return interaction.reply({ content: `✅ เพิ่มเงิน **${amount.toLocaleString()}** ${currencyName} ให้ **${targetChar.name}** (ยอดใหม่: \`${w.balance.toLocaleString()}\`)`, flags: [MessageFlags.Ephemeral] });
       }
       const w = await CharacterWallet.findOne({ characterId: targetChar._id, guildId });
@@ -2242,7 +2291,7 @@ export async function handleStaffInteraction(interaction) {
       if (mode === 'open_shop') {
         const rawStock = parseInt(interaction.fields.getTextInputValue('item_stock'), 10);
         if (isNaN(rawStock) || rawStock === 0 || rawStock < -1) return interaction.reply({ content: '❌ ระบุจำนวนไม่ถูกต้อง', flags: [MessageFlags.Ephemeral] });
-        const updatedItem = await ShopItem.findByIdAndUpdate(param1, { $set: { inShop: true, stock: rawStock } }, { new: true });
+        const updatedItem = await ShopItem.findByIdAndUpdate(param1, { $set: { inShop: true, stock: rawStock } }, { returnDocument: 'after' });
         return interaction.reply({ content: `🟢 เปิดวางขาย ${updatedItem.icon} **${updatedItem.name}** เรียบร้อยแล้ว!`, flags: [MessageFlags.Ephemeral] });
       }
       const name = interaction.fields.getTextInputValue('item_name').trim();
